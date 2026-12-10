@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.24)
+project(aoidos_llm_worker VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(AOIDOS_ENABLE_LLAMA "启用 llama.cpp 推理引擎链接（需提供 LLAMA_SRC_DIR）" OFF)
+
+add_executable(aoidos-llm-worker src/main.cpp)
+target_include_directories(aoidos-llm-worker PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../common")
+target_compile_options(aoidos-llm-worker PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+
+if(AOIDOS_ENABLE_LLAMA)
+  if(NOT DEFINED LLAMA_SRC_DIR OR NOT EXISTS "${LLAMA_SRC_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "开启 AOIDOS_ENABLE_LLAMA 时必须通过 -DLLAMA_SRC_DIR 指定 llama.cpp 源码目录")
+  endif()
+  set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+  set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+  set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
+  set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+  add_subdirectory("${LLAMA_SRC_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/llama-cpp")
+  target_link_libraries(aoidos-llm-worker PRIVATE llama)
+  target_compile_definitions(aoidos-llm-worker PRIVATE AOIDOS_WITH_LLAMA=1)
+endif()
+
+if(UNIX AND NOT APPLE)
+  set_target_properties(aoidos-llm-worker PROPERTIES INSTALL_RPATH "$ORIGIN:$ORIGIN/../lib")
+elseif(APPLE)
+  set_target_properties(aoidos-llm-worker PROPERTIES INSTALL_RPATH "@loader_path;@loader_path/../lib")
+endif()
+
+install(TARGETS aoidos-llm-worker RUNTIME DESTINATION bin)

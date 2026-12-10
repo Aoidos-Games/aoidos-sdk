@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  pull_request:
+    paths-ignore:
+      - "ai-docs/**"
+      - "README.md"
+      - "AGENTS.md"
+      - "SECURITY.md"
+      - "LICENSE"
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "ai-docs/**"
+      - "README.md"
+      - "AGENTS.md"
+      - "SECURITY.md"
+      - "LICENSE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-and-compliance:
+    name: Python lint, typecheck & compliance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python toolchain
+        run: uv python install
+
+      - name: Check Python formatting (ruff format)
+        run: uv run --group dev ruff format --check scripts/
+
+      - name: Lint Python scripts (ruff check)
+        run: uv run --group dev ruff check scripts/
+
+      - name: Static type check Python scripts (ty)
+        run: uv run --group dev ty check scripts/
+
+      - name: Run upstream manifest & LGPL compliance gate
+        run: uv run python scripts/check-compliance.py
+
+      - name: Run deterministic manifest generator self-test
+        run: uv run python scripts/generate-manifest.py --self-test
+
+      - name: Verify build scripts dry-run across supported targets
+        run: |
+          for target in linux-x64 macos-arm64 win-x64; do
+            uv run python scripts/build-media.py --target "$target" --dry-run
+            uv run python scripts/build-ggml.py --target "$target" --dry-run
+            uv run python scripts/build-workers.py --target "$target" --dry-run
+          done
+          uv run python scripts/build-ggml.py --target linux-x64 --cuda --dry-run
+          uv run python scripts/build-ggml.py --target win-x64 --cuda --dry-run
+
+  workers-smoke:
+    name: Workers build & IPC smoke (${{ matrix.target }})
+    needs: python-and-compliance
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-latest
+          - target: win-x64
+            os: windows-latest
+          - target: macos-arm64
+            os: macos-26
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python toolchain
+        run: uv python install
+
+      - name: Build, IPC smoke-test, and package workers
+        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all
+
+      - name: Verify manifest generation from packaged artifacts
+        run: uv run python scripts/generate-manifest.py --dist-dir dist
