@@ -182,6 +182,42 @@ def build_ffmpeg(
     print("[aoidos-sdk] 完成构建并安装 ffmpeg (LGPL)")
 
 
+def build_media_bridge(
+    root: Path,
+    build_dir: Path,
+    prefix_dir: Path,
+    target: str,
+    env: dict[str, str],
+) -> None:
+    """编译安装稳定纯 C99 FFmpeg 桥接动态库 aoidos_ffmpeg_bridge。"""
+    bridge_src = root / "media-bridge"
+    if not bridge_src.is_dir():
+        raise FileNotFoundError(f"缺少 media-bridge 目录: {bridge_src}")
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+
+    cmake_args = [
+        "cmake",
+        "-S",
+        str(bridge_src),
+        "-B",
+        str(build_dir),
+        "-DCMAKE_BUILD_TYPE=Release",
+        f"-DCMAKE_INSTALL_PREFIX={prefix_dir.as_posix()}",
+        f"-DAOIDOS_MEDIA_PREFIX={prefix_dir.as_posix()}",
+    ]
+    if shutil.which("ninja") and (target != "win-x64" or shutil.which("cl")):
+        cmake_args.extend(["-G", "Ninja"])
+
+    run_cmd(cmake_args, env=env)
+    run_cmd(
+        ["cmake", "--build", str(build_dir), "--config", "Release", "--parallel", str(cpu_count())],
+        env=env,
+    )
+    run_cmd(["cmake", "--install", str(build_dir), "--config", "Release"], env=env)
+    print("[aoidos-sdk] 完成构建并安装 aoidos_ffmpeg_bridge (C99 ABI v1)")
+
+
 def verify_ffmpeg_lgpl_metadata(prefix_dir: Path) -> None:
     """核对安装后的 FFmpeg 头文件/配置元数据不含 GPL 或 nonfree 标记。"""
     avconfig = prefix_dir / "include" / "libavutil" / "avconfig.h"
@@ -321,8 +357,9 @@ def main() -> int:
         libass_opts,
     )
 
-    # 2. 构建精简 LGPL FFmpeg 动态库
+    # 2. 构建精简 LGPL FFmpeg 动态库与 C99 稳定桥接库
     build_ffmpeg(sources["ffmpeg"], build_root / "ffmpeg-build", prefix_dir, args.target, env)
+    build_media_bridge(root, build_root / "bridge-build", prefix_dir, args.target, env)
 
     # 3. 运行时 LGPL 符号与动态库依赖核验
     verify_ffmpeg_lgpl_metadata(prefix_dir)
