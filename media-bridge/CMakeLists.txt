@@ -43,6 +43,9 @@ target_link_libraries(aoidos_ffmpeg_bridge PRIVATE
 
 if(APPLE)
     set_target_properties(aoidos_ffmpeg_bridge PROPERTIES
+        MACOSX_RPATH ON
+        INSTALL_NAME_DIR "@rpath"
+        BUILD_WITH_INSTALL_NAME_DIR ON
         INSTALL_RPATH "@loader_path"
         BUILD_WITH_INSTALL_RPATH ON
     )

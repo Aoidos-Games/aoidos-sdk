@@ -80,7 +80,7 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y meson ninja-build nasm pkg-config libfontconfig1-dev libva-dev libvulkan-dev glslc
+          sudo apt-get install -y meson ninja-build nasm pkg-config patchelf libfontconfig1-dev libva-dev libvulkan-dev glslc
 
       - name: Install native build tools (macOS)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'macos-arm64' }}

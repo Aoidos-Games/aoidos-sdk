@@ -24,10 +24,12 @@ from _sdk_common import (
     cpu_count,
     ensure_source_checkout,
     load_upstream_manifest,
+    make_libs_relocatable,
     package_directory,
     repo_root,
     run_cmd,
     run_compliance_gate,
+    runtime_library_env,
     verify_dynamic_libs,
 )
 
@@ -265,7 +267,16 @@ def verify_ffmpeg_lgpl_metadata(prefix_dir: Path) -> None:
                 str(probe_bin),
             ]
         )
-        out = subprocess.check_output([str(probe_bin)], text=True)
+        probe = subprocess.run(
+            [str(probe_bin)],
+            text=True,
+            capture_output=True,
+            check=False,
+            env=runtime_library_env(prefix_dir / "lib"),
+        )
+        if probe.returncode != 0:
+            raise RuntimeError(f"LGPL 冒烟程序运行失败（退出码 {probe.returncode}）：{probe.stderr.strip()}")
+        out = probe.stdout
         print(out.strip())
         run_cmd(
             [
@@ -361,7 +372,8 @@ def main() -> int:
     build_ffmpeg(sources["ffmpeg"], build_root / "ffmpeg-build", prefix_dir, args.target, env)
     build_media_bridge(root, build_root / "bridge-build", prefix_dir, args.target, env)
 
-    # 3. 运行时 LGPL 符号与动态库依赖核验
+    # 3. 改写为可重定位动态库，再执行运行时 LGPL 符号与动态库依赖核验
+    make_libs_relocatable(prefix_dir / "lib", args.target, build_root)
     verify_ffmpeg_lgpl_metadata(prefix_dir)
     verify_dynamic_libs(prefix_dir / "lib", args.target, build_root)
     if (prefix_dir / "bin").is_dir():
