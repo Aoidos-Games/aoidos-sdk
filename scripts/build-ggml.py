@@ -178,8 +178,8 @@ def main() -> int:
             *cmake_flags,
         ]
     )
-    run_cmd(["cmake", "--build", str(cmake_build_dir), "--parallel", str(cpu_count())])
-    run_cmd(["cmake", "--install", str(cmake_build_dir)])
+    run_cmd(["cmake", "--build", str(cmake_build_dir), "--config", "Release", "--parallel", str(cpu_count())])
+    run_cmd(["cmake", "--install", str(cmake_build_dir), "--config", "Release"])
 
     stage_ggml_artifacts(prefix_dir, stage_dir, cuda=args.cuda)
     verify_dynamic_libs(stage_dir / "lib", args.target, build_root)

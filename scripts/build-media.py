@@ -340,7 +340,7 @@ def main() -> int:
         ["-Dtests=disabled", "-Ddocs=disabled", "-Dbenchmark=disabled", "-Dutilities=disabled"],
     )
 
-    libass_opts = ["-Dtest=disabled", "-Dprofile=disabled", "-Dfuzz=disabled"]
+    libass_opts = ["-Dtest=false", "-Dprofile=false", "-Dlibunibreak=disabled"]
     if args.target == "macos-arm64":
         libass_opts.extend(["-Dfontconfig=disabled", "-Dcoretext=enabled"])
     elif args.target == "win-x64":
