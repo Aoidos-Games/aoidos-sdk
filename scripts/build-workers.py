@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""aoidos-asr-worker 与 aoidos-llm-worker 跨平台构建、IPC 冒烟测试与打包脚本。
+
+用法：
+  uv run python scripts/build-workers.py --target <linux-x64|macos-arm64|win-x64> \
+      [--worker asr|llm|all] [--with-upstream] [--dry-run]
+
+说明：
+  - 默认以独立协议模式构建（不拉取 whisper.cpp/llama.cpp），便于快速验证 C++20 编译与二进制帧 IPC。
+  - 传入 --with-upstream 时自动按 manifests/upstream.json 克隆 whisper.cpp / llama.cpp 并启用 GGML_BACKEND_DL。
+  - 每次构建完成后自动运行 --version、--self-test 与真实子进程 stdin/stdout 二进制帧 IPC 往返验证。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import struct
+import subprocess
+from pathlib import Path
+
+from _sdk_common import (
+    SUPPORTED_TARGETS,
+    copy_third_party_licenses,
+    cpu_count,
+    ensure_source_checkout,
+    load_upstream_manifest,
+    package_directory,
+    repo_root,
+    run_cmd,
+    run_compliance_gate,
+    verify_dynamic_libs,
+)
+
+FRAME_CONTROL_HELLO = 0x01
+FRAME_PING = 0x02
+FRAME_PONG = 0x03
+FRAME_SHUTDOWN = 0x05
+FRAME_AUDIO_PCM_CHUNK = 0x10
+FRAME_ASR_SEGMENT = 0x11
+FRAME_TRANSLATE_BATCH = 0x20
+FRAME_TRANSLATE_RESULT = 0x21
+
+
+def encode_frame(frame_type: int, payload: bytes) -> bytes:
+    """按 [u32_le payload_len][u8 frame_type][payload] 编码单个二进制帧。"""
+    return struct.pack("<IB", len(payload), frame_type) + payload
+
+
+def decode_frames(raw: bytes) -> list[tuple[int, bytes]]:
+    """从连续字节流解码全部二进制帧。"""
+    frames: list[tuple[int, bytes]] = []
+    offset = 0
+    while offset < len(raw):
+        if offset + 5 > len(raw):
+            raise ValueError("stdout 二进制帧头不完整")
+        length, frame_type = struct.unpack_from("<IB", raw, offset)
+        offset += 5
+        if offset + length > len(raw):
+            raise ValueError("stdout 二进制帧载荷被截断")
+        frames.append((frame_type, raw[offset : offset + length]))
+        offset += length
+    return frames
+
+
+def smoke_test_worker(binary_path: Path, worker_kind: str) -> None:
+    """对编译好的 Worker 可执行文件执行 --version、--self-test 与真实 IPC 帧往返验证。"""
+    version_out = subprocess.check_output([str(binary_path), "--version"], text=True).strip()
+    print(f"[aoidos-sdk] {binary_path.name} --version => {version_out}")
+    if "abi_major=1" not in version_out:
+        raise RuntimeError(f"{binary_path.name} --version 未声明 abi_major=1")
+
+    subprocess.run([str(binary_path), "--self-test"], check=True)
+
+    # 构造 stdin 二进制帧序列：ControlHello + Ping + (业务帧) + Shutdown
+    business_req = (
+        encode_frame(FRAME_AUDIO_PCM_CHUNK, b"\x00\x00\x80\x3f" * 4)
+        if worker_kind == "asr"
+        else encode_frame(FRAME_TRANSLATE_BATCH, b'{"lines":["hello"]}')
+    )
+    stdin_bytes = (
+        encode_frame(FRAME_CONTROL_HELLO, b"")
+        + encode_frame(FRAME_PING, b"heartbeat")
+        + business_req
+        + encode_frame(FRAME_SHUTDOWN, b"")
+    )
+
+    proc = subprocess.run(
+        [str(binary_path)],
+        input=stdin_bytes,
+        capture_output=True,
+        check=True,
+    )
+    replies = decode_frames(proc.stdout)
+    if len(replies) != 3:
+        raise RuntimeError(f"{binary_path.name} 预期返回 3 帧，实际返回 {len(replies)} 帧")
+
+    hello_type, hello_payload = replies[0]
+    ping_type, ping_payload = replies[1]
+    biz_type, biz_payload = replies[2]
+
+    assert hello_type == FRAME_CONTROL_HELLO, f"ControlHello 响应类型异常: {hello_type}"
+    hello_json = json.loads(hello_payload.decode("utf-8"))
+    assert hello_json["abi_major"] == 1, f"ControlHello abi_major 异常: {hello_json}"
+
+    assert ping_type == FRAME_PONG and ping_payload == b"heartbeat", "Ping/Pong 往返校验失败"
+
+    expected_biz = FRAME_ASR_SEGMENT if worker_kind == "asr" else FRAME_TRANSLATE_RESULT
+    assert biz_type == expected_biz, f"业务帧响应类型异常: {biz_type}"
+    biz_json = json.loads(biz_payload.decode("utf-8"))
+    assert biz_json["status"] == "accepted", f"业务帧响应状态异常: {biz_json}"
+
+    # 校验 stderr 每一行均为合法 JSON Lines
+    stderr_lines = [line for line in proc.stderr.decode("utf-8").splitlines() if line.strip()]
+    assert stderr_lines, f"{binary_path.name} stderr 未输出 JSONL 生命周期日志"
+    for line in stderr_lines:
+        parsed = json.loads(line)
+        assert "worker" in parsed and "event" in parsed
+
+    print(f"[aoidos-sdk] {binary_path.name} 二进制帧 IPC 与 stderr JSONL 冒烟验证通过。")
+
+
+def compile_worker_binary(
+    root: Path,
+    worker_kind: str,
+    target: str,
+    stage_dir: Path,
+    *,
+    with_upstream: bool,
+    upstream_src: Path | None,
+) -> Path:
+    """优先使用 CMake+Ninja 构建；在无 CMake 的独立本地环境下支持 g++/clang++ 直接编译。"""
+    worker_dir = root / "workers" / f"{worker_kind}-worker"
+    bin_name = f"aoidos-{worker_kind}-worker" + (".exe" if target == "win-x64" else "")
+    build_dir = root / "build" / f"{worker_kind}-worker-{target}"
+
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+
+    cmake = shutil.which("cmake")
+    if cmake and (with_upstream or shutil.which("ninja") or target == "win-x64"):
+        cmake_args = [
+            cmake,
+            "-S",
+            str(worker_dir),
+            "-B",
+            str(build_dir),
+            "-DCMAKE_BUILD_TYPE=Release",
+            f"-DCMAKE_INSTALL_PREFIX={stage_dir.as_posix()}",
+        ]
+        # Windows 上仅当 cl.exe 已在 PATH 中时使用 Ninja，否则交由 Visual Studio 多配置生成器自动探测 MSVC
+        if shutil.which("ninja") and (target != "win-x64" or shutil.which("cl")):
+            cmake_args.extend(["-G", "Ninja"])
+        if with_upstream and upstream_src is not None:
+            if worker_kind == "asr":
+                cmake_args.extend(["-DAOIDOS_ENABLE_WHISPER=ON", f"-DWHISPER_SRC_DIR={upstream_src.as_posix()}"])
+            else:
+                cmake_args.extend(["-DAOIDOS_ENABLE_LLAMA=ON", f"-DLLAMA_SRC_DIR={upstream_src.as_posix()}"])
+        run_cmd(cmake_args)
+        run_cmd([cmake, "--build", str(build_dir), "--config", "Release", "--parallel", str(cpu_count())])
+        run_cmd([cmake, "--install", str(build_dir), "--config", "Release"])
+        return stage_dir / "bin" / bin_name
+
+    if with_upstream:
+        raise RuntimeError("启用 --with-upstream 时必须安装 cmake")
+
+    # 轻量本地回退：直接用系统 C++20 编译器编译独立模式可执行文件
+    cxx = shutil.which("g++") or shutil.which("clang++")
+    if not cxx:
+        raise RuntimeError("未找到 cmake、g++ 或 clang++，无法编译 Worker")
+
+    out_bin = stage_dir / "bin" / bin_name
+    out_bin.parent.mkdir(parents=True, exist_ok=True)
+    run_cmd(
+        [
+            cxx,
+            "-std=c++20",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            f"-I{(root / 'workers' / 'common').as_posix()}",
+            str(worker_dir / "src" / "main.cpp"),
+            "-o",
+            str(out_bin),
+        ]
+    )
+    return out_bin
+
+
+def main() -> int:
+    root = repo_root()
+    parser = argparse.ArgumentParser(description="构建并验证 aoidos-asr-worker 与 aoidos-llm-worker")
+    parser.add_argument("--target", required=True, choices=SUPPORTED_TARGETS, help="目标平台")
+    parser.add_argument("--worker", default="all", choices=("asr", "llm", "all"), help="要构建的 Worker")
+    parser.add_argument("--with-upstream", action="store_true", help="克隆并链接上游 whisper.cpp / llama.cpp")
+    parser.add_argument("--dry-run", action="store_true", help="仅打印构建计划，不执行编译")
+    args = parser.parse_args()
+
+    manifest = load_upstream_manifest(root)
+    components = manifest["components"]
+    workers = ["asr", "llm"] if args.worker == "all" else [args.worker]
+
+    for kind in workers:
+        upstream_key = "whisper.cpp" if kind == "asr" else "llama.cpp"
+        print(
+            f"[aoidos-sdk] worker=aoidos-{kind}-worker target={args.target} "
+            f"with_upstream={args.with_upstream} pinned_{upstream_key}={components[upstream_key]['ref']}"
+        )
+
+    if args.dry_run:
+        print("[aoidos-sdk] --dry-run 完成（未执行编译）。")
+        return 0
+
+    run_compliance_gate(root)
+    cache_dir = root / ".cache"
+    dist_dir = root / "dist"
+
+    for kind in workers:
+        upstream_key = "whisper.cpp" if kind == "asr" else "llama.cpp"
+        upstream_src = (
+            ensure_source_checkout(upstream_key, components[upstream_key], cache_dir) if args.with_upstream else None
+        )
+        stage_dir = root / "build" / f"{kind}-worker-stage-{args.target}"
+        binary_path = compile_worker_binary(
+            root,
+            kind,
+            args.target,
+            stage_dir,
+            with_upstream=args.with_upstream,
+            upstream_src=upstream_src,
+        )
+        smoke_test_worker(binary_path, kind)
+        verify_dynamic_libs(stage_dir / "lib", args.target, root / "build")
+
+        license_sources = {upstream_key: upstream_src} if upstream_src is not None else {}
+        copy_third_party_licenses(stage_dir, license_sources, root)
+        archive = package_directory(stage_dir, dist_dir, f"{kind}-worker", args.target)
+        print(f"[aoidos-sdk] 已生成 Worker 产物包: {archive}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

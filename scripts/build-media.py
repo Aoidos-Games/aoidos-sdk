@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""aoidos-sdk-media-<target> 跨平台构建入口（LGPL FFmpeg 动态库 + ISC libass）。
+
+用法：
+  uv run python scripts/build-media.py --target <linux-x64|macos-arm64|win-x64> [--dry-run]
+
+说明：
+  - 严禁启用任何 GPL 或 nonfree 选项，仅构建精简解码器、解复用器与通用硬件解码加速。
+  - 所有中间文件输出至 build/，源码缓存输出至 .cache/src/，最终归档输出至 dist/。
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from _sdk_common import (
+    SUPPORTED_TARGETS,
+    copy_third_party_licenses,
+    cpu_count,
+    ensure_source_checkout,
+    load_upstream_manifest,
+    package_directory,
+    repo_root,
+    run_cmd,
+    run_compliance_gate,
+    verify_dynamic_libs,
+)
+
+MEDIA_COMPONENTS = ("ffmpeg", "libass", "harfbuzz", "freetype", "fribidi")
+
+
+def build_ffmpeg_configure_flags(target: str, prefix_dir: Path) -> list[str]:
+    """生成严格精简的 LGPL FFmpeg 动态库 configure 参数。"""
+    flags = [
+        f"--prefix={prefix_dir.as_posix()}",
+        "--disable-static",
+        "--enable-shared",
+        "--disable-programs",
+        "--disable-doc",
+        "--disable-debug",
+        "--disable-avdevice",
+        "--disable-postproc",
+        "--disable-encoders",
+        "--disable-muxers",
+        "--disable-devices",
+        "--disable-network",
+        "--enable-protocol=file",
+        "--enable-demuxer=matroska,mov,mp4,m4a,mpegts,flv,avi,ogg,wav,flac,mp3,aac,srt,ass,webvtt",
+        "--enable-decoder=h264,hevc,av1,vp9,vp8,mpeg2video,aac,ac3,eac3,mp3,opus,vorbis,flac,pcm_s16le,pcm_f32le,subrip,ass,webvtt",
+        "--enable-parser=h264,hevc,av1,vp9,aac,ac3,opus,flac,mpegaudio",
+        "--enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc",
+        "--enable-swscale",
+        "--enable-swresample",
+        "--enable-avfilter",
+        "--enable-filter=aresample,aformat,scale,format",
+    ]
+
+    if target == "linux-x64":
+        flags.extend(
+            [
+                "--enable-vaapi",
+                "--enable-vulkan",
+                "--extra-ldflags=-Wl,-rpath,$$ORIGIN",
+            ]
+        )
+    elif target == "macos-arm64":
+        flags.extend(
+            [
+                "--arch=arm64",
+                "--enable-videotoolbox",
+                "--extra-ldflags=-Wl,-rpath,@loader_path",
+            ]
+        )
+    elif target == "win-x64":
+        flags.extend(
+            [
+                "--toolchain=msvc",
+                "--enable-d3d11va",
+                "--enable-dxva2",
+            ]
+        )
+    else:
+        raise ValueError(f"不支持的 target: {target}")
+
+    return flags
+
+
+def build_pkg_config_env(prefix_dir: Path) -> dict[str, str]:
+    """构造指向 prefix_dir 的 PKG_CONFIG_PATH 环境变量。"""
+    env = os.environ.copy()
+    pc_dirs = [str(prefix_dir / "lib" / "pkgconfig"), str(prefix_dir / "lib64" / "pkgconfig")]
+    existing = env.get("PKG_CONFIG_PATH", "")
+    if existing:
+        pc_dirs.append(existing)
+    env["PKG_CONFIG_PATH"] = os.pathsep.join(pc_dirs)
+    return env
+
+
+def build_meson_project(
+    name: str,
+    src_dir: Path,
+    build_dir: Path,
+    prefix_dir: Path,
+    env: dict[str, str],
+    extra_args: list[str],
+) -> None:
+    """使用 Meson + Ninja 构建并安装动态库。"""
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+    cmd = [
+        "meson",
+        "setup",
+        str(build_dir),
+        str(src_dir),
+        f"--prefix={prefix_dir.as_posix()}",
+        "--buildtype=release",
+        "--default-library=shared",
+        "--libdir=lib",
+        *extra_args,
+    ]
+    run_cmd(cmd, env=env)
+    run_cmd(["meson", "compile", "-C", str(build_dir), "-j", str(cpu_count())], env=env)
+    run_cmd(["meson", "install", "-C", str(build_dir)], env=env)
+    print(f"[aoidos-sdk] 完成构建并安装 {name}")
+
+
+def build_freetype(src_dir: Path, build_dir: Path, prefix_dir: Path, env: dict[str, str]) -> None:
+    """使用 CMake + Ninja 构建 FreeType 动态库。"""
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+    run_cmd(
+        [
+            "cmake",
+            "-S",
+            str(src_dir),
+            "-B",
+            str(build_dir),
+            "-G",
+            "Ninja",
+            "-DCMAKE_BUILD_TYPE=Release",
+            f"-DCMAKE_INSTALL_PREFIX={prefix_dir.as_posix()}",
+            "-DCMAKE_INSTALL_LIBDIR=lib",
+            "-DBUILD_SHARED_LIBS=ON",
+            "-DFT_DISABLE_HARFBUZZ=ON",
+            "-DFT_DISABLE_BZIP2=ON",
+            "-DFT_DISABLE_BROTLI=ON",
+        ],
+        env=env,
+    )
+    run_cmd(["cmake", "--build", str(build_dir), "--parallel", str(cpu_count())], env=env)
+    run_cmd(["cmake", "--install", str(build_dir)], env=env)
+    print("[aoidos-sdk] 完成构建并安装 freetype")
+
+
+def build_ffmpeg(
+    src_dir: Path,
+    build_dir: Path,
+    prefix_dir: Path,
+    target: str,
+    env: dict[str, str],
+) -> None:
+    """在独立构建目录中编译并安装精简 LGPL FFmpeg 动态库。"""
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+    build_dir.mkdir(parents=True, exist_ok=True)
+    flags = build_ffmpeg_configure_flags(target, prefix_dir)
+
+    configure_path = (src_dir / "configure").as_posix()
+    if target == "win-x64":
+        bash = shutil.which("bash") or "bash"
+        run_cmd([bash, configure_path, *flags], cwd=build_dir, env=env)
+    else:
+        run_cmd([configure_path, *flags], cwd=build_dir, env=env)
+
+    run_cmd(["make", f"-j{cpu_count()}"], cwd=build_dir, env=env)
+    run_cmd(["make", "install"], cwd=build_dir, env=env)
+    print("[aoidos-sdk] 完成构建并安装 ffmpeg (LGPL)")
+
+
+def verify_ffmpeg_lgpl_metadata(prefix_dir: Path) -> None:
+    """核对安装后的 FFmpeg 头文件/配置元数据不含 GPL 或 nonfree 标记。"""
+    avconfig = prefix_dir / "include" / "libavutil" / "avconfig.h"
+    if not avconfig.is_file():
+        raise FileNotFoundError(f"缺少 FFmpeg 头文件: {avconfig}")
+
+    pc_file = prefix_dir / "lib" / "pkgconfig" / "libavcodec.pc"
+    if not pc_file.is_file():
+        raise FileNotFoundError(f"缺少 pkg-config 文件: {pc_file}")
+
+    pc_text = pc_file.read_text(encoding="utf-8", errors="replace").lower()
+    for bad in ("libx264", "libx265", "fdk-aac"):
+        if bad in pc_text:
+            raise RuntimeError(f"libavcodec.pc 检测到禁止的非 LGPL 依赖: {bad}")
+
+    # 验证运行时 avutil_license() / avcodec_configuration()（在具备 cc 的平台上执行最小 C 冒烟程序）
+    cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+    if cc and sys.platform != "win32":
+        probe_c = prefix_dir.parent / "lgpl_probe.c"
+        probe_bin = prefix_dir.parent / "lgpl_probe"
+        probe_c.write_text(
+            "#include <stdio.h>\n"
+            "#include <libavutil/avutil.h>\n"
+            "#include <libavcodec/avcodec.h>\n"
+            "#include <ass/ass.h>\n"
+            "int main(void) {\n"
+            '  printf("LICENSE=%s\\n", avutil_license());\n'
+            '  printf("CONFIG=%s\\n", avcodec_configuration());\n'
+            '  printf("LIBASS=%d\\n", ass_library_version());\n'
+            "  return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        run_cmd(
+            [
+                cc,
+                str(probe_c),
+                f"-I{prefix_dir / 'include'}",
+                f"-L{prefix_dir / 'lib'}",
+                "-lavutil",
+                "-lavcodec",
+                "-lass",
+                f"-Wl,-rpath,{prefix_dir / 'lib'}",
+                "-o",
+                str(probe_bin),
+            ]
+        )
+        out = subprocess.check_output([str(probe_bin)], text=True)
+        print(out.strip())
+        run_cmd(
+            [
+                sys.executable,
+                str(repo_root() / "scripts" / "check-compliance.py"),
+                "--verify-ffmpeg-config",
+                out,
+            ]
+        )
+
+
+def main() -> int:
+    root = repo_root()
+    parser = argparse.ArgumentParser(description="构建 aoidos-sdk-media-<target>（LGPL FFmpeg + ISC libass）")
+    parser.add_argument(
+        "--target",
+        required=True,
+        choices=SUPPORTED_TARGETS,
+        help="目标平台（仅支持 linux-x64、macos-arm64、win-x64）",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="仅打印读取到的锁定版本与 FFmpeg LGPL configure 参数，不执行下载与编译",
+    )
+    args = parser.parse_args()
+
+    manifest = load_upstream_manifest(root)
+    components = manifest["components"]
+    pinned = {name: components[name]["ref"] for name in MEDIA_COMPONENTS}
+
+    build_root = root / "build" / f"media-{args.target}"
+    prefix_dir = build_root / "prefix"
+    cache_dir = root / ".cache"
+    dist_dir = root / "dist"
+    flags = build_ffmpeg_configure_flags(args.target, prefix_dir)
+
+    pinned_summary = " ".join(f"{name}={ref}" for name, ref in pinned.items())
+    print(f"[aoidos-sdk] target={args.target}")
+    print(f"[aoidos-sdk] pinned refs: {pinned_summary}")
+    print("[aoidos-sdk] ffmpeg configure flags:")
+    for flag in flags:
+        print(f"  {flag}")
+
+    if args.dry_run:
+        print("[aoidos-sdk] --dry-run 完成（未执行下载与编译）。")
+        return 0
+
+    run_compliance_gate(root)
+    build_root.mkdir(parents=True, exist_ok=True)
+    prefix_dir.mkdir(parents=True, exist_ok=True)
+
+    sources = {name: ensure_source_checkout(name, components[name], cache_dir) for name in MEDIA_COMPONENTS}
+    env = build_pkg_config_env(prefix_dir)
+
+    # 1. 构建 libass 依赖链（fribidi -> freetype -> harfbuzz -> libass）
+    build_meson_project(
+        "fribidi",
+        sources["fribidi"],
+        build_root / "fribidi-build",
+        prefix_dir,
+        env,
+        ["-Ddocs=false", "-Dbin=false", "-Dtests=false"],
+    )
+    build_freetype(sources["freetype"], build_root / "freetype-build", prefix_dir, env)
+    build_meson_project(
+        "harfbuzz",
+        sources["harfbuzz"],
+        build_root / "harfbuzz-build",
+        prefix_dir,
+        env,
+        ["-Dtests=disabled", "-Ddocs=disabled", "-Dbenchmark=disabled", "-Dutilities=disabled"],
+    )
+
+    libass_opts = ["-Dtest=disabled", "-Dprofile=disabled", "-Dfuzz=disabled"]
+    if args.target == "macos-arm64":
+        libass_opts.extend(["-Dfontconfig=disabled", "-Dcoretext=enabled"])
+    elif args.target == "win-x64":
+        libass_opts.extend(["-Dfontconfig=disabled", "-Ddirectwrite=enabled"])
+    else:
+        libass_opts.append("-Dfontconfig=enabled")
+
+    build_meson_project(
+        "libass",
+        sources["libass"],
+        build_root / "libass-build",
+        prefix_dir,
+        env,
+        libass_opts,
+    )
+
+    # 2. 构建精简 LGPL FFmpeg 动态库
+    build_ffmpeg(sources["ffmpeg"], build_root / "ffmpeg-build", prefix_dir, args.target, env)
+
+    # 3. 运行时 LGPL 符号与动态库依赖核验
+    verify_ffmpeg_lgpl_metadata(prefix_dir)
+    verify_dynamic_libs(prefix_dir / "lib", args.target, build_root)
+    if (prefix_dir / "bin").is_dir():
+        verify_dynamic_libs(prefix_dir / "bin", args.target, build_root)
+
+    # 4. 收集许可证并打包
+    copy_third_party_licenses(prefix_dir, sources, root)
+    archive = package_directory(prefix_dir, dist_dir, "media", args.target)
+    print(f"[aoidos-sdk] 已生成媒体产物包: {archive}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

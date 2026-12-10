@@ -1,0 +1,28 @@
+# 任务索引
+
+按编号实施，开始任务前完成其依赖。新增任务按[模板](task/_template.md)登记。
+
+## 状态约定
+
+沿用组织统一任务状态词汇：
+
+| 状态 | 含义 |
+| --- | --- |
+| `draft` | 缺少范围或验收条件，不能开始 |
+| `planned` | 已编排，但依赖或其他明确的开始条件尚未满足 |
+| `ready` | 可开始，尚无实现 |
+| `in-progress` | 正在实施 |
+| `implemented` | 仓库内验证已完成，外部验收待补 |
+| `blocked` | 有具体阻塞和解除条件 |
+| `done` | 验收完成且有证据 |
+| `deferred` | 暂不排入 |
+| `cancelled` | 已取消，保留编号与原因 |
+
+## 任务队列
+
+| 编号 | 任务 | 状态 | 依赖 | 交付 |
+| --- | --- | --- | --- | --- |
+| 001 | [FFmpeg (LGPL) + `libass` (ISC) 构建与合规检查](task/001-ffmpeg-lgpl-builds.md) | `implemented` | 无 | `manifests/upstream.json`、`scripts/check-compliance.py`、`scripts/build-media.py`（LGPL FFmpeg + ISC `libass` + 运行时校验）与三平台 `--dry-run` 验证 |
+| 002 | [`ggml` 动态后端与可选 CUDA 插件构建](task/002-ggml-dynamic-backends.md) | `implemented` | 001 | `scripts/build-ggml.py`（`GGML_BACKEND_DL=ON`、CPU/Vulkan/Metal 后端包与独立可选 `--cuda` 插件包） |
+| 003 | [双独立 AI Worker 原型与离线推理 CLI 验证](task/003-ai-worker-sidecar.md) | `implemented` | 002 | `workers/common/ipc_framing.hpp`、`workers/asr-worker/`、`workers/llm-worker/`（C++20 CMake）与 `scripts/build-workers.py`（已完成本机编译与二进制帧 IPC / `stderr` JSONL 冒烟验证） |
+| 004 | [三平台 CI 矩阵与 Release 清单发布流](task/004-release-manifest-and-ci.md) | `implemented` | 001、002、003 | `uv`（Python 3.15 + `ruff` + `ty`）、`.github/workflows/ci.yml` / `release.yml`、`scripts/generate-manifest.py` 与 `THIRD_PARTY_LICENSES/`（待 PR 跑通三平台 CI） |

@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "sdk_version": "0.1.0",
+  "abi_major": 1,
+  "targets": [
+    "win-x64",
+    "linux-x64",
+    "macos-arm64"
+  ],
+  "packages": [
+    "media",
+    "ggml",
+    "ggml-cuda",
+    "asr-worker",
+    "llm-worker"
+  ],
+  "components": {
+    "ffmpeg": {
+      "package": "media",
+      "repo": "https://github.com/FFmpeg/FFmpeg",
+      "ref": "n7.1.1",
+      "license": "LGPL-2.1-or-later",
+      "linkage": "dynamic",
+      "notes": "严格精简 LGPL 动态库构建，禁止 --enable-gpl 与 --enable-nonfree"
+    },
+    "libass": {
+      "package": "media",
+      "repo": "https://github.com/libass/libass",
+      "ref": "0.17.3",
+      "license": "ISC",
+      "linkage": "dynamic",
+      "notes": "Phase 1 标配 ASS/SSA 字幕渲染库"
+    },
+    "harfbuzz": {
+      "package": "media",
+      "repo": "https://github.com/harfbuzz/harfbuzz",
+      "ref": "10.2.0",
+      "license": "MIT",
+      "linkage": "dynamic",
+      "notes": "libass 文本塑形依赖"
+    },
+    "freetype": {
+      "package": "media",
+      "repo": "https://gitlab.freedesktop.org/freetype/freetype",
+      "ref": "VER-2-13-3",
+      "license": "FTL",
+      "linkage": "dynamic",
+      "notes": "libass 字形光栅化依赖"
+    },
+    "fribidi": {
+      "package": "media",
+      "repo": "https://github.com/fribidi/fribidi",
+      "ref": "v1.0.16",
+      "license": "LGPL-2.1-or-later",
+      "linkage": "dynamic",
+      "notes": "libass 双向文本排版依赖"
+    },
+    "whisper.cpp": {
+      "package": "asr-worker",
+      "repo": "https://github.com/ggml-org/whisper.cpp",
+      "ref": "v1.7.4",
+      "license": "MIT",
+      "linkage": "dynamic-ggml",
+      "notes": "离线语音识别推理引擎，复用 GGML_BACKEND_DL 动态后端"
+    },
+    "llama.cpp": {
+      "package": "llm-worker",
+      "repo": "https://github.com/ggml-org/llama.cpp",
+      "ref": "b4950",
+      "license": "MIT",
+      "linkage": "dynamic-ggml",
+      "notes": "离线字幕翻译推理引擎，复用 GGML_BACKEND_DL 动态后端"
+    },
+    "silero-vad": {
+      "package": "asr-worker",
+      "repo": "https://github.com/snakers4/silero-vad",
+      "ref": "v5.1.2",
+      "license": "MIT",
+      "linkage": "runtime-asset",
+      "notes": "16kHz Mono 语音端点检测模型与前处理基线"
+    }
+  }
+}
