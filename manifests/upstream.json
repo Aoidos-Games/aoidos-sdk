@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "sdk_version": "0.1.1",
+  "sdk_version": "0.1.2",
   "abi_major": 1,
   "targets": [
     "win-x64",
@@ -18,7 +18,8 @@
     "ffmpeg": {
       "package": "media",
       "repo": "https://github.com/FFmpeg/FFmpeg",
-      "ref": "n7.1.1",
+      "ref": "n7.1.5",
+      "commit": "3a0867c2bfda4a4d4309ca1a8cbdc6175e67f587",
       "license": "LGPL-2.1-or-later",
       "linkage": "dynamic",
       "notes": "严格精简 LGPL 动态库构建，禁止 --enable-gpl 与 --enable-nonfree"
@@ -26,7 +27,8 @@
     "libass": {
       "package": "media",
       "repo": "https://github.com/libass/libass",
-      "ref": "0.17.3",
+      "ref": "0.17.5",
+      "commit": "4a05d8127f525943ebf45fdc6497c9e665947f0d",
       "license": "ISC",
       "linkage": "dynamic",
       "notes": "Phase 1 标配 ASS/SSA 字幕渲染库"
@@ -35,6 +37,7 @@
       "package": "media",
       "repo": "https://github.com/harfbuzz/harfbuzz",
       "ref": "10.2.0",
+      "commit": "7b27c8edd46c674e01dd226fa9e1aa7549f5c436",
       "license": "MIT",
       "linkage": "dynamic",
       "notes": "libass 文本塑形依赖"
@@ -43,6 +46,7 @@
       "package": "media",
       "repo": "https://gitlab.freedesktop.org/freetype/freetype",
       "ref": "VER-2-13-3",
+      "commit": "42608f77f20749dd6ddc9e0536788eaad70ea4b5",
       "license": "FTL",
       "linkage": "dynamic",
       "notes": "libass 字形光栅化依赖"
@@ -51,6 +55,7 @@
       "package": "media",
       "repo": "https://github.com/fribidi/fribidi",
       "ref": "v1.0.16",
+      "commit": "68162babff4f39c4e2dc164a5e825af93bda9983",
       "license": "LGPL-2.1-or-later",
       "linkage": "dynamic",
       "notes": "libass 双向文本排版依赖"
@@ -59,6 +64,7 @@
       "package": "asr-worker",
       "repo": "https://github.com/ggml-org/whisper.cpp",
       "ref": "v1.9.2",
+      "commit": "306c88f4d1286aec1bf96e544632897886af5501",
       "license": "MIT",
       "linkage": "dynamic-ggml",
       "notes": "离线语音识别推理引擎，复用 GGML_BACKEND_DL 动态后端"
@@ -67,6 +73,7 @@
       "package": "llm-worker",
       "repo": "https://github.com/ggml-org/llama.cpp",
       "ref": "b13146",
+      "commit": "ade310008647ae40fd48287d0eab6563c061fc31",
       "license": "MIT",
       "linkage": "dynamic-ggml",
       "notes": "离线字幕翻译推理引擎，复用 GGML_BACKEND_DL 动态后端"
@@ -75,6 +82,7 @@
       "package": "asr-worker",
       "repo": "https://github.com/snakers4/silero-vad",
       "ref": "v6.2",
+      "commit": "be95df9152c0d7618fa1edfeb296fc3dae32376f",
       "asset_url": "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin",
       "asset_sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
       "license": "MIT",

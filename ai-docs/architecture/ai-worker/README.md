@@ -1,4 +1,4 @@
-# 双独立 AI Worker 架构与 IPC 协议（规划）
+# 双独立 AI Worker 架构与 IPC 协议
 
 ## 双独立 Sidecar 拆分定位
 
@@ -14,16 +14,18 @@ AI 推理 Sidecar 拆分为**两个独立原生可执行文件**，各自携带�
 
 ## 动态后端加载（`GGML_BACKEND_DL`）
 
-- 两个 Worker 均开启 `GGML_BACKEND_DL`，主可执行文件不硬链接 GPU 驱动库。
-- 启动时按优先级探测加载可用后端：`ggml-cuda`（可选插件） -> `ggml-vulkan`（Win/Linux）或 `ggml-metal`（macOS） -> `ggml-cpu`（AVX2 / NEON 兜底）。
-- GPU 后端加载失败或设备探测异常时记录 JSONL 诊断并无崩溃回退至下一优先级后端。
+两个 Worker 通过 `GGML_BACKEND_DL` 加载各自 ABI 兼容的后端。Windows 和 Linux 的基础包附带 Vulkan，Apple Silicon 的基础包附带原生 Metal。两种平台包都内置兼容的 CPU 后端。
+
+宿主沿用同一套推理协议，ASR 可用 `--cpu` 指定 CPU，LLM 可用 `--gpu-layers 0` 指定 CPU。GPU 模型初始化失败时，Worker 记录 JSONL 诊断并重试 CPU。实际 GPU 可用性受驱动和模型影响。
+
+Windows 和 Linux 可按需构建配套 LLM 的 CUDA 插件。CUDA 依赖 NVIDIA 显卡和配套 CUDA 运行时，插件从 `AOIDOS_GGML_PLUGIN_DIR` 加载。Windows 将对应 Toolkit 的 `bin` 加入启动进程的 `PATH`，Linux 安装匹配的 CUDA Runtime 和 cuBLAS 或将其目录加入动态库搜索路径。GPU 支持、工具链和发布矩阵见[构建与打包规范](../../standards/build-and-packaging.md#gpu-工具链)。
 
 ## `stdin` / `stdout` 二进制帧 IPC 协议
 
 - **传输通道**：父子进程 **`stdin` / `stdout` 管道**传输二进制帧，**`stderr`** 专用于结构化日志（JSON Lines）。
   - 16kHz `f32` 单声道音频码率仅约 64 KB/s，管道零端口冲突、无临时 Socket 文件，主进程退出时由操作系统自动通过管道 EOF 触发子进程回收。
 - **帧格式**：`[u32_le payload_len][u8 frame_type][payload bytes]`
-  - **控制/文本帧**：`postcard` 或 `MessagePack` 序列化（`InitBackend`、`LoadModel`、`CancelJob`、`AsrSegment`、`TranslateBatch`、`HealthPing`）。
+  - **控制/文本帧**：`ControlHello`、`AsrSegment`、`TranslateBatch` 和 `TranslateResult` 使用 UTF-8 JSON；`Ping` 原样回显载荷，`CancelJob` 和 `Shutdown` 使用空载荷。
   - **音频数据帧**：原始 `f32` PCM 字节流直接传输，零序列化开销。
 - **CLI 离线验证模式**：两个 Worker 均支持独立 CLI 验证入口，用于阶段一跑通 16kHz 音轨 -> Silero VAD -> Whisper -> 翻译输出 `.srt`，实测 **RTF < 0.3** 与显存峰值基线。
 
@@ -34,4 +36,4 @@ AI 推理 Sidecar 拆分为**两个独立原生可执行文件**，各自携带�
 
 LLM Worker 接受 `--model` 和 `--gpu-layers`。`TranslateBatch` 接收带 `source_language`、`target_language`、`lines`、`context` 与 `glossary` 的 JSON。`TranslateResult` 返回 `lines` 数组。若模型未保持区间分隔符导致行数不符，宿主按原时间轴逐句重试。
 
-`ControlHello` 的 `inference` 表示当前进程已配置真实推理。模型在首条业务请求时加载，错误通过 `Error` 帧返回。`CancelJob` 在空闲时可接收，宿主可终止正在处理同步请求的进程以抢占，并按代际过滤旧结果。可选 CUDA 插件包与 LLM 的同版本 GGML ABI 配套，由宿主通过 `AOIDOS_GGML_PLUGIN_DIR` 指明插件目录。
+`ControlHello` 的 `inference` 表示当前进程已配置真实推理。模型在首条业务请求时加载，错误通过 `Error` 帧返回。`CancelJob` 在空闲时可接收，宿主可终止正在处理同步请求的进程以抢占，并按代际过滤旧结果。GPU 后端安装和强制 CPU 选项见[动态后端加载](#动态后端加载ggml_backend_dl)。

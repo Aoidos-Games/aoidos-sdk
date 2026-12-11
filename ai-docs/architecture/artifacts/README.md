@@ -14,9 +14,9 @@ GitHub Actions 矩阵统一构建并发布以下 3 个目标平台（不支持 m
 
 | 产物包 | 包含内容 | 许可证边界 |
 | --- | --- | --- |
-| `aoidos-sdk-media-<target>` | 精简 LGPL FFmpeg 动态库（仅解码与 D3D11VA/VAAPI/VideoToolbox 硬解）+ **`libass`** 动态库（含轻量依赖 HarfBuzz / FreeType / FriBidi）、C 头文件、`pkg-config` 元数据、可选 CI 预生成 `bindgen` 绑定（`bindings.rs`，供下游 `aoidos-kit::aoidos-media` 零 `libclang` 消费）与 `THIRD_PARTY_LICENSES/` | FFmpeg（LGPL）+ `libass`（ISC），均兼容 Apache-2.0 动态链接分发 |
+| `aoidos-sdk-media-<target>` | 精简 LGPL FFmpeg 动态库（含平台硬件解码支持，具体接入取决于下游）+ **`libass`** 动态库（含轻量依赖 HarfBuzz / FreeType / FriBidi）、C 头文件、`pkg-config` 元数据、可选 CI 预生成 `bindgen` 绑定（`bindings.rs`，供下游 `aoidos-kit::aoidos-media` 零 `libclang` 消费）与 `THIRD_PARTY_LICENSES/` | FFmpeg（LGPL）+ `libass`（ISC），均兼容 Apache-2.0 动态链接分发 |
 | `aoidos-sdk-ggml-<target>` | `ggml-base`、`ggml-cpu`、`ggml-vulkan`（Win/Linux）、`ggml-metal`（macOS）动态后端与许可证文件 | MIT |
-| `aoidos-sdk-ggml-cuda-<target>` | 独立可选的 NVIDIA CUDA 加速插件包（按需下载） | MIT / CUDA 运行时重分发条款 |
+| `aoidos-sdk-ggml-cuda-<target>` | Windows 和 Linux 的独立 CUDA 插件（按需构建，与 LLM Worker 的 GGML ABI 配套） | MIT / CUDA 运行时重分发条款 |
 | `aoidos-sdk-asr-worker-<target>` | **`aoidos-asr-worker`**（集成 Silero VAD + `whisper.cpp`）及配套动态后端运行目录 | MIT |
 | `aoidos-sdk-llm-worker-<target>` | **`aoidos-llm-worker`**（集成 `llama.cpp` 翻译与轻量 NMT）及配套动态后端运行目录 | MIT |
 | `manifest.json` + `SHA256SUMS` | 记录 SDK Release 版本、ABI 主版本号、上游锁定 commit、目标平台、产物文件名、字节大小与 SHA-256 | 供下游 `sdk-lock.toml` 与 `cargo xtask fetch-sdk` 自动拉取校验 |

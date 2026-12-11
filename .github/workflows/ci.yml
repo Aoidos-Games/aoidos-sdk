@@ -62,7 +62,7 @@ jobs:
           for target in linux-x64 macos-arm64 win-x64; do
             uv run python scripts/build-media.py --target "$target" --dry-run
             uv run python scripts/build-ggml.py --target "$target" --dry-run
-            uv run python scripts/build-workers.py --target "$target" --dry-run
+            uv run python scripts/build-workers.py --target "$target" --dry-run --with-upstream
           done
           uv run python scripts/build-ggml.py --target linux-x64 --cuda --dry-run
           uv run python scripts/build-ggml.py --target win-x64 --cuda --dry-run
@@ -75,12 +75,13 @@ jobs:
       matrix:
         include:
           - target: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-24.04
           - target: win-x64
-            os: windows-latest
+            os: windows-2025
           - target: macos-arm64
             os: macos-26
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -97,12 +98,49 @@ jobs:
         if: matrix.target == 'linux-x64'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build patchelf libvulkan-dev glslc spirv-headers
+          sudo apt-get install -y ccache ninja-build patchelf libvulkan-dev glslc spirv-headers
+          ccache --set-config=max_size=1500M
+      - name: Restore Linux Worker compiler cache
+        if: matrix.target == 'linux-x64'
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ccache
+          key: ${{ runner.os }}-${{ runner.arch }}-ubuntu24-gcc-workers-${{ hashFiles('manifests/upstream.json', 'scripts/build-workers.py', 'scripts/_sdk_common.py', 'workers/**/CMakeLists.txt', 'workers/common/*.cmake') }}
       - name: Set up MSVC environment (Windows)
         if: matrix.target == 'win-x64'
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          vsversion: "2022"
+          arch: x64
+      - name: Set up Vulkan backend for Windows GPU builds
+        if: matrix.target == 'win-x64'
+        uses: ./.github/actions/setup-windows-vulkan
       - name: Build, IPC smoke-test, and package workers
-        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all --with-upstream
+        if: matrix.target == 'linux-x64'
+        env:
+          CC: gcc
+          CXX: g++
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: uv run python scripts/build-workers.py --target linux-x64 --worker all --with-upstream --require-gpu-backend vulkan
+
+      - name: Show Linux Worker compiler cache statistics
+        if: matrix.target == 'linux-x64'
+        run: ccache --show-stats
+
+      - name: Build, IPC smoke-test, and package workers (macOS Metal)
+        if: matrix.target == 'macos-arm64'
+        run: uv run python scripts/build-workers.py --target macos-arm64 --worker all --with-upstream --require-gpu-backend metal
+
+      - name: Build Windows workers with MSVC and no compiler cache
+        if: matrix.target == 'win-x64'
+        env:
+          CC: cl
+          CXX: cl
+          CL: ""
+          CMAKE_C_COMPILER_LAUNCHER: "cmake;-E;env"
+          CMAKE_CXX_COMPILER_LAUNCHER: "cmake;-E;env"
+        run: uv run python scripts/build-workers.py --target win-x64 --worker all --with-upstream --require-gpu-backend vulkan
 
       - name: Verify manifest generation from packaged artifacts
         run: uv run python scripts/generate-manifest.py --dist-dir dist

@@ -34,7 +34,7 @@
 namespace {
 
 constexpr std::string_view kWorkerName = "aoidos-llm-worker";
-constexpr std::string_view kWorkerVersion = "0.1.1";
+constexpr std::string_view kWorkerVersion = AOIDOS_SDK_VERSION;
 constexpr size_t kMaxLines = 64;
 constexpr size_t kMaxOutputTokens = 2048;
 constexpr size_t kMaxPromptBytes = 256 * 1024;
