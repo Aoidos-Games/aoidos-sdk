@@ -10,10 +10,6 @@ on:
         description: "仅运行三平台配置与合规自检，不发布 GitHub Release"
         type: boolean
         default: true
-      target_filter:
-        description: "可选：仅验证单个目标（all | win-x64 | linux-x64 | macos-arm64）"
-        type: string
-        default: "all"
 
 permissions:
   contents: read
@@ -68,7 +64,6 @@ jobs:
           - target: macos-arm64
             os: macos-26
     runs-on: ${{ matrix.os }}
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target_filter == 'all' || inputs.target_filter == matrix.target }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
