@@ -26,7 +26,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_tag || github.ref }}
+          ref: ${{ inputs.source_tag != '' && format('refs/tags/{0}', inputs.source_tag) || github.sha }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
@@ -76,7 +76,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_tag || github.ref }}
+          ref: ${{ inputs.source_tag != '' && format('refs/tags/{0}', inputs.source_tag) || github.sha }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
@@ -181,7 +181,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_tag || github.ref }}
+          ref: ${{ inputs.source_tag != '' && format('refs/tags/{0}', inputs.source_tag) || github.sha }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
