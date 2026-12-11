@@ -110,8 +110,22 @@ jobs:
         if: matrix.target == 'win-x64'
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          vsversion: "2022"
           arch: x64
+      - name: Verify selected MSVC toolchain (Windows)
+        if: matrix.target == 'win-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:VCToolsVersion) {
+            throw 'MSVC setup did not export VCToolsVersion.'
+          }
+          if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
+            throw "MSVC target architecture is '$env:VSCMD_ARG_TGT_ARCH', expected x64."
+          }
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          Write-Host "Selected MSVC toolset: $env:VCToolsVersion"
+          Write-Host "Selected MSVC compiler: $($compiler.Source)"
+          Write-Host "MSVC target architecture: $env:VSCMD_ARG_TGT_ARCH"
       - name: Set up Vulkan backend for Windows GPU builds
         if: matrix.target == 'win-x64'
         uses: ./.github/actions/setup-windows-vulkan

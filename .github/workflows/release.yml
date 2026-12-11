@@ -127,11 +127,47 @@ jobs:
         run: brew install meson ninja nasm pkg-config
 
       - name: Set up MSVC environment (Windows)
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' && !(github.event_name == 'workflow_dispatch' && inputs.include_cuda) }}
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          vsversion: "2022"
           arch: x64
+      - name: Set up CUDA-compatible MSVC v143 toolset (Windows)
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' }}
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: "14.44"
+      - name: Verify selected MSVC toolchain (Windows)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:VCToolsVersion) {
+            throw 'MSVC setup did not export VCToolsVersion.'
+          }
+          if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
+            throw "MSVC target architecture is '$env:VSCMD_ARG_TGT_ARCH', expected x64."
+          }
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          Write-Host "Selected MSVC toolset: $env:VCToolsVersion"
+          Write-Host "Selected MSVC compiler: $($compiler.Source)"
+          Write-Host "MSVC target architecture: $env:VSCMD_ARG_TGT_ARCH"
+      - name: Verify CUDA MSVC v143 toolset
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:VCToolsVersion -or -not $env:VCToolsVersion.StartsWith('14.44.')) {
+            throw "CUDA 12.9 requires the installed v143 14.44 toolset; selected '$env:VCToolsVersion'."
+          }
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          $toolsetRoot = [System.IO.Path]::GetFullPath($env:VCToolsInstallDir).TrimEnd('\') + '\'
+          $compilerPath = [System.IO.Path]::GetFullPath($compiler.Source)
+          if (-not $compilerPath.StartsWith($toolsetRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "The active cl.exe '$compilerPath' is outside the selected CUDA host toolset '$toolsetRoot'."
+          }
+          Write-Host "Verified CUDA host compiler toolset: $env:VCToolsVersion"
+          Write-Host "Verified CUDA host compiler: $compilerPath"
 
       - name: Install native build tools (Windows)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
