@@ -14,11 +14,14 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import shutil
 import struct
 import subprocess
 from pathlib import Path
+from urllib.request import urlopen
 
 from _sdk_common import (
     SUPPORTED_TARGETS,
@@ -26,6 +29,7 @@ from _sdk_common import (
     cpu_count,
     ensure_source_checkout,
     load_upstream_manifest,
+    make_libs_relocatable,
     package_directory,
     repo_root,
     run_cmd,
@@ -38,9 +42,8 @@ FRAME_PING = 0x02
 FRAME_PONG = 0x03
 FRAME_SHUTDOWN = 0x05
 FRAME_AUDIO_PCM_CHUNK = 0x10
-FRAME_ASR_SEGMENT = 0x11
 FRAME_TRANSLATE_BATCH = 0x20
-FRAME_TRANSLATE_RESULT = 0x21
+FRAME_ERROR = 0xFF
 
 
 def encode_frame(frame_type: int, payload: bytes) -> bytes:
@@ -106,10 +109,7 @@ def smoke_test_worker(binary_path: Path, worker_kind: str) -> None:
 
     assert ping_type == FRAME_PONG and ping_payload == b"heartbeat", "Ping/Pong 往返校验失败"
 
-    expected_biz = FRAME_ASR_SEGMENT if worker_kind == "asr" else FRAME_TRANSLATE_RESULT
-    assert biz_type == expected_biz, f"业务帧响应类型异常: {biz_type}"
-    biz_json = json.loads(biz_payload.decode("utf-8"))
-    assert biz_json["status"] == "accepted", f"业务帧响应状态异常: {biz_json}"
+    assert biz_type == FRAME_ERROR and biz_payload, f"缺少模型时应返回业务错误: {biz_type}"
 
     # 校验 stderr 每一行均为合法 JSON Lines
     stderr_lines = [line for line in proc.stderr.decode("utf-8").splitlines() if line.strip()]
@@ -150,17 +150,37 @@ def compile_worker_binary(
             str(build_dir),
             "-DCMAKE_BUILD_TYPE=Release",
             f"-DCMAKE_INSTALL_PREFIX={stage_dir.as_posix()}",
+            "-DCMAKE_INSTALL_LIBDIR=lib",
         ]
         # Windows 上仅当 cl.exe 已在 PATH 中时使用 Ninja，否则交由 Visual Studio 多配置生成器自动探测 MSVC
         if shutil.which("ninja") and (target != "win-x64" or shutil.which("cl")):
             cmake_args.extend(["-G", "Ninja"])
         if with_upstream and upstream_src is not None:
+            vulkan = bool(shutil.which("glslc") or os.environ.get("VULKAN_SDK")) and target != "macos-arm64"
+            cmake_args.extend(
+                [
+                    f"-DGGML_VULKAN={'ON' if vulkan else 'OFF'}",
+                    f"-DGGML_METAL={'ON' if target == 'macos-arm64' else 'OFF'}",
+                ]
+            )
+            if target == "win-x64":
+                cmake_args.extend(["-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_COMPILER=cl"])
             if worker_kind == "asr":
                 cmake_args.extend(["-DAOIDOS_ENABLE_WHISPER=ON", f"-DWHISPER_SRC_DIR={upstream_src.as_posix()}"])
             else:
                 cmake_args.extend(["-DAOIDOS_ENABLE_LLAMA=ON", f"-DLLAMA_SRC_DIR={upstream_src.as_posix()}"])
         run_cmd(cmake_args)
-        run_cmd([cmake, "--build", str(build_dir), "--config", "Release", "--parallel", str(cpu_count())])
+        run_cmd(
+            [
+                cmake,
+                "--build",
+                str(build_dir),
+                "--config",
+                "Release",
+                "--parallel",
+                os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", str(cpu_count())),
+            ]
+        )
         run_cmd([cmake, "--install", str(build_dir), "--config", "Release"])
         return stage_dir / "bin" / bin_name
 
@@ -189,6 +209,23 @@ def compile_worker_binary(
         ]
     )
     return out_bin
+
+
+def stage_vad_model(stage_dir: Path, cache_dir: Path, component: dict) -> None:
+    """校验锁定的 GGML Silero 权重并放入 Worker 模型目录。"""
+    model_name = "ggml-silero-v6.2.0.bin"
+    expected = component["asset_sha256"]
+    path = cache_dir / model_name
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        with urlopen(component["asset_url"], timeout=60) as response:
+            data = response.read(4 * 1024 * 1024)
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"{model_name} SHA-256 校验失败")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    model_dir = stage_dir / "models"
+    model_dir.mkdir()
+    shutil.copy2(path, model_dir / model_name)
 
 
 def main() -> int:
@@ -233,10 +270,18 @@ def main() -> int:
             with_upstream=args.with_upstream,
             upstream_src=upstream_src,
         )
+        lib_dir = stage_dir / ("bin" if args.target == "win-x64" else "lib")
+        make_libs_relocatable(lib_dir, args.target, root / "build")
+        if args.target != "win-x64":
+            make_libs_relocatable(stage_dir / "bin", args.target, root / "build", worker_modules=True)
+            verify_dynamic_libs(stage_dir / "bin", args.target, root / "build")
         smoke_test_worker(binary_path, kind)
-        verify_dynamic_libs(stage_dir / "lib", args.target, root / "build")
+        verify_dynamic_libs(lib_dir, args.target, root / "build")
 
         license_sources = {upstream_key: upstream_src} if upstream_src is not None else {}
+        if kind == "asr" and args.with_upstream:
+            stage_vad_model(stage_dir, cache_dir, components["silero-vad"])
+            license_sources["silero-vad"] = ensure_source_checkout("silero-vad", components["silero-vad"], cache_dir)
         copy_third_party_licenses(stage_dir, license_sources, root)
         archive = package_directory(stage_dir, dist_dir, f"{kind}-worker", args.target)
         print(f"[aoidos-sdk] 已生成 Worker 产物包: {archive}")

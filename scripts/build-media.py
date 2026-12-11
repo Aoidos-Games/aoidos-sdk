@@ -51,6 +51,7 @@ def build_ffmpeg_configure_flags(target: str, prefix_dir: Path) -> list[str]:
         "--disable-muxers",
         "--disable-devices",
         "--disable-network",
+        "--disable-bzlib",
         "--enable-protocol=file",
         "--enable-demuxer=matroska,mov,mp4,m4a,mpegts,flv,avi,ogg,wav,flac,mp3,aac,srt,ass,webvtt",
         "--enable-decoder=h264,hevc,av1,vp9,vp8,mpeg2video,aac,ac3,eac3,mp3,opus,vorbis,flac,pcm_s16le,pcm_f32le,subrip,ass,webvtt",
