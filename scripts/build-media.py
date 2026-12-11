@@ -173,16 +173,24 @@ def build_ffmpeg(
     flags = build_ffmpeg_configure_flags(target, prefix_dir)
 
     if target == "win-x64":
-        # 使用相对路径调用 configure，避免 Git Bash 写入 /d/... 路径导致 Windows 原生 make 无法解析
-        rel_configure = Path(os.path.relpath(src_dir / "configure", build_dir)).as_posix()
-        bash = shutil.which("bash") or "bash"
-        run_cmd([bash, rel_configure, *flags], cwd=build_dir, env=env)
+        msys_bin = Path("C:/msys64/usr/bin")
+        msys_bash = msys_bin / "bash.exe"
+        msys_make = msys_bin / "make.exe"
+        bash = str(msys_bash) if msys_bash.is_file() else (shutil.which("bash") or "bash")
+        make = str(msys_make) if msys_make.is_file() else "make"
+        # 将 MSYS2 usr/bin 追加到 PATH 末尾（绝不前置，避免遮蔽 MSVC link.exe）
+        ff_env = env.copy()
+        if msys_bin.is_dir():
+            ff_env["PATH"] = os.pathsep.join(filter(None, [ff_env.get("PATH", ""), str(msys_bin)]))
+        configure_path = (src_dir / "configure").as_posix()
+        run_cmd([bash, configure_path, *flags], cwd=build_dir, env=ff_env)
+        run_cmd([make, f"-j{cpu_count()}"], cwd=build_dir, env=ff_env)
+        run_cmd([make, "install"], cwd=build_dir, env=ff_env)
     else:
         configure_path = (src_dir / "configure").as_posix()
         run_cmd([configure_path, *flags], cwd=build_dir, env=env)
-
-    run_cmd(["make", f"-j{cpu_count()}"], cwd=build_dir, env=env)
-    run_cmd(["make", "install"], cwd=build_dir, env=env)
+        run_cmd(["make", f"-j{cpu_count()}"], cwd=build_dir, env=env)
+        run_cmd(["make", "install"], cwd=build_dir, env=env)
     print("[aoidos-sdk] 完成构建并安装 ffmpeg (LGPL)")
 
 

@@ -48,7 +48,6 @@ def build_ggml_cmake_flags(target: str, prefix_dir: Path, *, cuda: bool) -> list
         "-DLLAMA_BUILD_EXAMPLES=OFF",
         "-DLLAMA_BUILD_TOOLS=OFF",
         "-DLLAMA_BUILD_SERVER=OFF",
-        "-DLLAMA_BUILD_COMMON=OFF",
         "-DLLAMA_CURL=OFF",
     ]
 
