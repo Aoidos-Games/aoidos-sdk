@@ -44,6 +44,12 @@ def build_ggml_cmake_flags(target: str, prefix_dir: Path, *, cuda: bool) -> list
         "-DGGML_NATIVE=OFF",
         "-DGGML_BUILD_TESTS=OFF",
         "-DGGML_BUILD_EXAMPLES=OFF",
+        "-DLLAMA_BUILD_TESTS=OFF",
+        "-DLLAMA_BUILD_EXAMPLES=OFF",
+        "-DLLAMA_BUILD_TOOLS=OFF",
+        "-DLLAMA_BUILD_SERVER=OFF",
+        "-DLLAMA_BUILD_COMMON=OFF",
+        "-DLLAMA_CURL=OFF",
     ]
 
     if cuda:
@@ -102,6 +108,8 @@ def stage_ggml_artifacts(prefix_dir: Path, stage_dir: Path, *, cuda: bool) -> No
     matched = 0
     for file_path in candidates:
         lower = file_path.name.lower()
+        if "ggml" not in lower:
+            continue
         is_cuda_lib = "ggml-cuda" in lower
         if cuda and not is_cuda_lib:
             continue
@@ -161,9 +169,8 @@ def main() -> int:
 
     run_compliance_gate(root)
     llama_src = ensure_source_checkout("llama.cpp", llama_info, cache_dir)
-    ggml_src = llama_src / "ggml"
-    if not ggml_src.is_dir():
-        raise FileNotFoundError(f"未在 llama.cpp 源码中找到 ggml 子目录: {ggml_src}")
+    if not (llama_src / "CMakeLists.txt").is_file():
+        raise FileNotFoundError(f"未在 llama.cpp 源码中找到 CMakeLists.txt: {llama_src}")
 
     cmake_build_dir = build_root / "cmake-build"
     if cmake_build_dir.exists():
@@ -173,7 +180,7 @@ def main() -> int:
         [
             "cmake",
             "-S",
-            str(ggml_src),
+            str(llama_src),
             "-B",
             str(cmake_build_dir),
             "-G",

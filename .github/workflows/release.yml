@@ -80,7 +80,7 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y meson ninja-build nasm pkg-config patchelf libfontconfig1-dev libva-dev libvulkan-dev glslc
+          sudo apt-get install -y meson ninja-build nasm pkg-config patchelf libfontconfig1-dev libva-dev libvulkan-dev glslc spirv-headers
 
       - name: Install native build tools (macOS)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'macos-arm64' }}
@@ -103,14 +103,17 @@ jobs:
           uv run python scripts/build-ggml.py --target "${{ matrix.target }}" --dry-run
           uv run python scripts/build-workers.py --target "${{ matrix.target }}" --dry-run
 
-      - name: Build media, ggml & workers
+      - name: Build media (LGPL FFmpeg + libass + bridge)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv run python scripts/build-media.py --target "${{ matrix.target }}"
-          uv run python scripts/build-ggml.py --target "${{ matrix.target }}"
-          uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all
+        run: uv run python scripts/build-media.py --target "${{ matrix.target }}"
+
+      - name: Build ggml dynamic backends
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: uv run python scripts/build-ggml.py --target "${{ matrix.target }}"
+
+      - name: Build AI workers
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all
 
       - name: Upload dist archives
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
