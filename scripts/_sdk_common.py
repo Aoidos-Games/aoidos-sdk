@@ -180,9 +180,9 @@ def make_libs_relocatable(lib_dir: Path, target: str, build_root: Path, *, worke
         return
 
     if target == "macos-arm64":
-        libs = sorted(p for p in lib_dir.rglob("*.dylib") if p.is_file() and not p.is_symlink())
-        for lib in libs:
-            run_cmd(["install_name_tool", "-id", f"@rpath/{lib.name}", str(lib)])
+        for lib in macos_dynamic_files(lib_dir):
+            if lib.suffix == ".dylib":
+                run_cmd(["install_name_tool", "-id", f"@rpath/{lib.name}", str(lib)])
             deps = subprocess.check_output(["otool", "-L", str(lib)], text=True)
             for line in deps.splitlines()[1:]:
                 dep = line.strip().split(" (", 1)[0]
@@ -199,6 +199,15 @@ def make_libs_relocatable(lib_dir: Path, target: str, build_root: Path, *, worke
             if f"path {install_rpath} (" not in rpaths:
                 run_cmd(["install_name_tool", "-add_rpath", install_rpath, str(lib)])
             run_cmd(["codesign", "--force", "--sign", "-", str(lib)])
+
+
+def macos_dynamic_files(lib_dir: Path) -> list[Path]:
+    """识别 macOS 的共享库与 CMake MODULE 后端。"""
+    return sorted(
+        path
+        for path in lib_dir.rglob("*")
+        if path.suffix in {".so", ".dylib"} and path.is_file() and not path.is_symlink()
+    )
 
 
 def runtime_library_env(lib_dir: Path) -> dict[str, str]:
@@ -238,8 +247,7 @@ def verify_dynamic_libs(lib_dir: Path, target: str, build_root: Path) -> None:
             if build_marker in rpath_out:
                 raise RuntimeError(f"{lib.name} 检测到构建机绝对路径 RPATH 泄漏: {build_marker}")
     elif target == "macos-arm64":
-        libs = sorted(p for p in lib_dir.rglob("*.dylib") if p.is_file() and not p.is_symlink())
-        for lib in libs:
+        for lib in macos_dynamic_files(lib_dir):
             out = subprocess.check_output(["otool", "-L", str(lib)], text=True, stderr=subprocess.STDOUT)
             # 跳过首行输入文件路径本身，仅扫描 install_name 与依赖条目
             dep_lines = "\n".join(out.splitlines()[1:])
@@ -324,11 +332,8 @@ def select_gpu_backend(target: str, required: str | None) -> str | None:
 
 def verify_gpu_backend_artifact(stage_dir: Path, target: str, backend: str) -> None:
     """确认 stage 中含有目标平台可动态加载的指定 GPU 后端插件。"""
-    extension = {
-        "linux-x64": ".so",
-        "macos-arm64": ".dylib",
-        "win-x64": ".dll",
-    }[target]
+    # 两套锁定的 GGML 在类 Unix 平台都按 .so 发现 MODULE，包括 Darwin。
+    extension = ".dll" if target == "win-x64" else ".so"
     expected = f"ggml-{backend}"
     plugins = [
         path
