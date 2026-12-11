@@ -86,6 +86,8 @@ def build_ffmpeg_configure_flags(target: str, prefix_dir: Path) -> list[str]:
                 "--enable-dxva2",
             ]
         )
+        if shutil.which("clang-cl"):
+            flags.extend(["--cc=clang-cl", "--cxx=clang-cl"])
     else:
         raise ValueError(f"不支持的 target: {target}")
 
