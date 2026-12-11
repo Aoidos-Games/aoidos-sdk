@@ -202,11 +202,13 @@ def verify_dynamic_libs(lib_dir: Path, target: str, build_root: Path) -> None:
         libs = sorted(p for p in lib_dir.rglob("*.dylib") if p.is_file() and not p.is_symlink())
         for lib in libs:
             out = subprocess.check_output(["otool", "-L", str(lib)], text=True, stderr=subprocess.STDOUT)
-            lower = out.lower()
+            # 跳过首行输入文件路径本身，仅扫描 install_name 与依赖条目
+            dep_lines = "\n".join(out.splitlines()[1:])
+            lower = dep_lines.lower()
             for forbidden in FORBIDDEN_RUNTIME_LIBS:
                 if forbidden in lower:
                     raise RuntimeError(f"{lib.name} 检测到禁止的外部动态库依赖: {forbidden}")
-            if build_marker in out:
+            if build_marker in dep_lines:
                 raise RuntimeError(f"{lib.name} 检测到构建机绝对路径 install_name 泄漏: {build_marker}")
     elif target == "win-x64":
         dumpbin = shutil.which("dumpbin")

@@ -172,11 +172,13 @@ def build_ffmpeg(
     build_dir.mkdir(parents=True, exist_ok=True)
     flags = build_ffmpeg_configure_flags(target, prefix_dir)
 
-    configure_path = (src_dir / "configure").as_posix()
     if target == "win-x64":
+        # 使用相对路径调用 configure，避免 Git Bash 写入 /d/... 路径导致 Windows 原生 make 无法解析
+        rel_configure = Path(os.path.relpath(src_dir / "configure", build_dir)).as_posix()
         bash = shutil.which("bash") or "bash"
-        run_cmd([bash, configure_path, *flags], cwd=build_dir, env=env)
+        run_cmd([bash, rel_configure, *flags], cwd=build_dir, env=env)
     else:
+        configure_path = (src_dir / "configure").as_posix()
         run_cmd([configure_path, *flags], cwd=build_dir, env=env)
 
     run_cmd(["make", f"-j{cpu_count()}"], cwd=build_dir, env=env)

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from _sdk_common import (
     cpu_count,
     ensure_source_checkout,
     load_upstream_manifest,
+    make_libs_relocatable,
     package_directory,
     repo_root,
     run_cmd,
@@ -64,9 +66,10 @@ def build_ggml_cmake_flags(target: str, prefix_dir: Path, *, cuda: bool) -> list
             ]
         )
     else:
+        enable_vulkan = target == "linux-x64" or bool(os.environ.get("VULKAN_SDK"))
         flags.extend(
             [
-                "-DGGML_VULKAN=ON",
+                f"-DGGML_VULKAN={'ON' if enable_vulkan else 'OFF'}",
                 "-DGGML_METAL=OFF",
                 "-DGGML_CUDA=OFF",
             ]
@@ -182,6 +185,7 @@ def main() -> int:
     run_cmd(["cmake", "--install", str(cmake_build_dir), "--config", "Release"])
 
     stage_ggml_artifacts(prefix_dir, stage_dir, cuda=args.cuda)
+    make_libs_relocatable(stage_dir / "lib", args.target, build_root)
     verify_dynamic_libs(stage_dir / "lib", args.target, build_root)
     copy_third_party_licenses(stage_dir, {"llama.cpp": llama_src}, root)
 

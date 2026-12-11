@@ -105,7 +105,9 @@ jobs:
 
       - name: Build media, ggml & workers
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        shell: bash
         run: |
+          set -euo pipefail
           uv run python scripts/build-media.py --target "${{ matrix.target }}"
           uv run python scripts/build-ggml.py --target "${{ matrix.target }}"
           uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all
