@@ -361,13 +361,28 @@ def verify_windows_plugin_load(plugin: Path, stage_dir: Path) -> None:
         if sdk_bin.is_dir():
             search_dirs.add(sdk_bin.resolve())
 
+    # Windows 会先匹配当前进程已加载的同名依赖。ASR 与 LLM 的 GGML ABI 分开，
+    # 因此每次从干净的进程验证一个归档，避免错误复用另一个 Worker 的 ggml-base.dll。
+    probe = """import ctypes
+import os
+import sys
+from contextlib import ExitStack
+
+with ExitStack() as stack:
+    for directory in sys.argv[2:]:
+        stack.enter_context(os.add_dll_directory(directory))
+    ctypes.WinDLL(sys.argv[1])
+"""
     try:
-        with ExitStack() as stack:
-            for directory in sorted(search_dirs):
-                stack.enter_context(os.add_dll_directory(str(directory)))
-            ctypes.WinDLL(str(plugin.resolve()))
-    except OSError as error:
-        raise RuntimeError(f"无法装载 Vulkan 后端插件 {plugin} 或其 DLL 依赖：{error}") from error
+        subprocess.run(
+            [sys.executable, "-I", "-c", probe, str(plugin.resolve()), *map(str, sorted(search_dirs))],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f"无法装载 Vulkan 后端插件 {plugin} 或其 DLL 依赖：{error.stderr.strip()}") from error
 
 
 def verify_windows_cuda_runtime(plugin: Path) -> list[str]:

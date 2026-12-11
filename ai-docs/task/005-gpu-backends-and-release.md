@@ -35,3 +35,5 @@
 首轮候选构建中的 Windows Runner 提供 Visual Studio 2026，固定选择 2022 的步骤在编译前终止。Linux 的 libass 0.17.5 已将测试与开发工具切为 Meson feature，构建参数统一使用 `disabled`。
 
 macOS Worker CI 编译并安装了 `libggml-metal.so`。归档校验接受 Darwin MODULE 的 `.so` 后缀，依赖路径检查同时覆盖 `.so` 和 `.dylib`。
+
+修复 VS 选择后，Windows 候选媒体包通过原生 DLL 运行时检查。标准 Windows CI 已编译并安装两个 Vulkan Worker，后一个 Worker 的 DLL 校验报 WinError 127。校验改为每个包启动独立进程，避免 ASR 与 LLM 的同名 GGML 依赖共享 Windows 进程加载表。
