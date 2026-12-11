@@ -401,7 +401,15 @@ def main() -> int:
         ["-Dcpp_std=c++14", "-Dtests=disabled", "-Ddocs=disabled", "-Dbenchmark=disabled", "-Dutilities=disabled"],
     )
 
-    libass_opts = ["-Dtest=false", "-Dprofile=false", "-Dlibunibreak=disabled"]
+    # libass 0.17.5 的测试和开发工具使用 Meson feature 选项。
+    libass_opts = [
+        "-Dtest=disabled",
+        "-Dcompare=disabled",
+        "-Dprofile=disabled",
+        "-Dfuzz=disabled",
+        "-Dcheckasm=disabled",
+        "-Dlibunibreak=disabled",
+    ]
     if args.target == "macos-arm64":
         libass_opts.extend(["-Dfontconfig=disabled", "-Dcoretext=enabled"])
     elif args.target == "win-x64":

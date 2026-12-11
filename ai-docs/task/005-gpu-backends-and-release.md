@@ -24,9 +24,12 @@
 | `scripts/generate-manifest.py --self-test` | 拒绝部分基础发布、重复包及非法名称，接受合法的可选 CUDA 包 | 本地通过 |
 | 双 Worker CMake 独立构建 | `--version` 与清单均为 `0.1.2`，帧自测通过 | Linux 本地通过 |
 | Linux 原生 GCC/Vulkan 双 Worker | 真正编译 Whisper 与 llama，包内都有 Vulkan 模块和上游锁，通过 IPC 冒烟 | 本机 GCC 16，6 路并行，冷构建 4 分 16 秒 |
+| libass 0.17.5 与 Meson 1.3.2 | 使用新 feature 参数配置并编译本地共享库 | Linux 本地通过，首次候选失败的参数已替换，本机测试关闭了 ASM |
 | 三平台 Worker CI 与 SDK 发布 | 验证平台构建、GPU 插件打包、CPU 启动与 IPC | 待跑 |
 | 支持 Vulkan、Metal 或 CUDA 的对应硬件 | 验证实际识别与翻译、资源占用与回退 | 待实机 |
 
 ## 结果与剩余项
 
 上一轮 Linux 发布的两个基础 Worker 已编译通过，可选 CUDA 步骤因未装 `nvml.h` 失败。macOS 发布作业在分配 Runner 前被取消。Windows 的基础 Worker 通过无缓存 MSVC 配置构建。记录见 [SDK v0.1.1 发布构建](https://github.com/Aoidos-Games/aoidos-sdk/actions/runs/48840161581)。
+
+首轮候选构建中的 Windows Runner 提供 Visual Studio 2026，固定选择 2022 的步骤在编译前终止。Linux 的 libass 0.17.5 已将测试与开发工具切为 Meson feature，构建参数统一使用 `disabled`。
