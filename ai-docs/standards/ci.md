@@ -8,3 +8,5 @@
 - 矩阵作业关闭 `fail-fast`，以便单次运行暴露全部平台问题。
 - 所有构建作业在上传前必须通过[许可合规规范](licensing-compliance.md)中的 LGPL 与动态库依赖检查。
 - Workflow 默认最小权限，仅发布汇总作业在打标签发布时授予写入 Release 权限。安全问题报告见 [SECURITY.md](../../SECURITY.md)。
+
+Linux Worker 的 PR 和发布构建共用同一 GCC/ccache 命名空间。构建配置变化时先尝试恢复同平台对象缓存，再由 ccache 根据实际输入判定命中。Windows 使用 uv 依赖缓存，Worker 的编译走直接 MSVC 路径。

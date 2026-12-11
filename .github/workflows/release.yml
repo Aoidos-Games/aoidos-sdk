@@ -113,6 +113,8 @@ jobs:
         with:
           path: ~/.cache/ccache
           key: ${{ runner.os }}-${{ runner.arch }}-ubuntu24-gcc-workers-${{ hashFiles('manifests/upstream.json', 'scripts/build-workers.py', 'scripts/_sdk_common.py', 'workers/**/CMakeLists.txt', 'workers/common/*.cmake') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-ubuntu24-gcc-workers-
 
       - name: Install Vulkan headers for FFmpeg (Linux)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
