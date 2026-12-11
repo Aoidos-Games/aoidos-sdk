@@ -93,8 +93,16 @@ jobs:
       - name: Install Python toolchain
         run: uv python install
 
+      - name: Install Worker build dependencies (Linux)
+        if: matrix.target == 'linux-x64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build patchelf libvulkan-dev glslc spirv-headers
+      - name: Set up MSVC environment (Windows)
+        if: matrix.target == 'win-x64'
+        uses: ilammy/msvc-dev-cmd@v1
       - name: Build, IPC smoke-test, and package workers
-        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all
+        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all --with-upstream
 
       - name: Verify manifest generation from packaged artifacts
         run: uv run python scripts/generate-manifest.py --dist-dir dist

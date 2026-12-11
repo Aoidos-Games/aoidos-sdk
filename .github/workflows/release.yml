@@ -58,7 +58,7 @@ jobs:
       matrix:
         include:
           - target: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-24.04
           - target: win-x64
             os: windows-latest
           - target: macos-arm64
@@ -129,7 +129,21 @@ jobs:
 
       - name: Build AI workers
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
-        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all
+        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all --with-upstream
+
+      - name: Set up optional CUDA build toolchain
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
+        uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
+        with:
+          cuda: "12.8.1"
+          method: network
+          sub-packages: '["nvcc", "cudart-dev", "cccl"]'
+          non-cuda-sub-packages: '["libcublas-dev"]'
+          log-file-suffix: "${{ matrix.target }}"
+
+      - name: Build optional CUDA backend package
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
+        run: CC=gcc CXX=g++ uv run python scripts/build-ggml.py --target "${{ matrix.target }}" --cuda
 
       - name: Upload dist archives
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}

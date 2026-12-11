@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "sdk_version": "0.1.0",
+  "sdk_version": "0.1.1",
   "abi_major": 1,
   "targets": [
     "win-x64",
@@ -58,7 +58,7 @@
     "whisper.cpp": {
       "package": "asr-worker",
       "repo": "https://github.com/ggml-org/whisper.cpp",
-      "ref": "v1.7.4",
+      "ref": "v1.9.2",
       "license": "MIT",
       "linkage": "dynamic-ggml",
       "notes": "离线语音识别推理引擎，复用 GGML_BACKEND_DL 动态后端"
@@ -74,7 +74,9 @@
     "silero-vad": {
       "package": "asr-worker",
       "repo": "https://github.com/snakers4/silero-vad",
-      "ref": "v5.1.2",
+      "ref": "v6.2",
+      "asset_url": "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin",
+      "asset_sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
       "license": "MIT",
       "linkage": "runtime-asset",
       "notes": "16kHz Mono 语音端点检测模型与前处理基线"

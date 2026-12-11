@@ -129,7 +129,7 @@ def copy_third_party_licenses(
             raise FileNotFoundError(f"未在组件 {name} 源码目录 {src_dir} 中找到许可证文件")
 
 
-def make_libs_relocatable(lib_dir: Path, target: str, build_root: Path) -> None:
+def make_libs_relocatable(lib_dir: Path, target: str, build_root: Path, *, worker_modules: bool = False) -> None:
     """将产物动态库改写为可重定位形式，消除构建机绝对路径。
 
     - linux-x64：使用 `patchelf` 将所有共享库 RUNPATH 统一设为 `$ORIGIN`，
@@ -147,8 +147,9 @@ def make_libs_relocatable(lib_dir: Path, target: str, build_root: Path) -> None:
         if not patchelf:
             raise FileNotFoundError("linux-x64 构建需要 patchelf 以生成可重定位 RUNPATH")
         libs = sorted(p for p in lib_dir.rglob("*.so*") if p.is_file() and not p.is_symlink())
+        rpath = "$ORIGIN:$ORIGIN/../lib" if worker_modules else "$ORIGIN"
         for lib in libs:
-            run_cmd([patchelf, "--set-rpath", "$ORIGIN", str(lib)])
+            run_cmd([patchelf, "--set-rpath", rpath, str(lib)])
         return
 
     if target == "macos-arm64":
@@ -167,8 +168,9 @@ def make_libs_relocatable(lib_dir: Path, target: str, build_root: Path) -> None:
                     if entry.startswith("path ") and build_marker in entry:
                         stale = entry[len("path ") :].split(" (offset", 1)[0]
                         run_cmd(["install_name_tool", "-delete_rpath", stale, str(lib)])
-            if "@loader_path" not in rpaths:
-                run_cmd(["install_name_tool", "-add_rpath", "@loader_path", str(lib)])
+            install_rpath = "@loader_path/../lib" if worker_modules else "@loader_path"
+            if f"path {install_rpath} (" not in rpaths:
+                run_cmd(["install_name_tool", "-add_rpath", install_rpath, str(lib)])
             run_cmd(["codesign", "--force", "--sign", "-", str(lib)])
 
 

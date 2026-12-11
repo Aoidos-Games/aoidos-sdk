@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(aoidos_asr_worker VERSION 0.1.0 LANGUAGES CXX)
+project(aoidos_asr_worker VERSION 0.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,7 +21,7 @@ if(AOIDOS_ENABLE_WHISPER)
   set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
   add_subdirectory("${WHISPER_SRC_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/whisper-cpp")
-  target_link_libraries(aoidos-asr-worker PRIVATE whisper)
+  target_link_libraries(aoidos-asr-worker PRIVATE whisper ggml)
   target_compile_definitions(aoidos-asr-worker PRIVATE AOIDOS_WITH_WHISPER=1)
 endif()
 
