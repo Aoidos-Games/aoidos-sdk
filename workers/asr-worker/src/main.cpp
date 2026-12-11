@@ -271,11 +271,12 @@ class Recognizer {
       if (text == nullptr || *text == '\0') {
         continue;
       }
-      // whisper.cpp timestamps are centiseconds; clamp to this IPC chunk's local time range.
+      // Whisper 时间戳以厘秒计，限制在当前 PCM 窗口内。
       int64_t start_ms = whisper_full_get_segment_t0(context_, i) * 10;
       int64_t end_ms = whisper_full_get_segment_t1(context_, i) * 10;
       start_ms = std::clamp<int64_t>(start_ms, 0, chunk_duration_ms);
       end_ms = std::clamp<int64_t>(end_ms, start_ms, chunk_duration_ms);
+      if (end_ms <= start_ms) continue;
       if (!first) {
         json << ',';
       }

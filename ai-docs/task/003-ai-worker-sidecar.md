@@ -26,4 +26,4 @@
 
 Worker 已以锁定的 `whisper.cpp v1.9.2` 和 `llama.cpp b13146` 处理真实推理请求。发布包包含与 Whisper 适配且经过 SHA-256 校验的 Silero VAD 权重。无模型运行仍支持协议握手、自检和心跳，业务请求返回错误。
 
-Linux 本地使用 Whisper Small 和 Hy-MT2 1.8B 处理 14.22 秒样片，生成合法中英双语 SRT，整条命令耗时 2.09 秒。ASR 采用 Vulkan，LLM 采用 CPU。三平台产物和显存峰值待发布验收。
+Linux 本地使用 Whisper Small 和 Hy-MT2 1.8B 处理 14.22 秒样片，生成合法中英双语 SRT，整条命令耗时 2.09 秒。ASR 采用 Vulkan，LLM 采用 CPU。三平台产物和显存峰值待发布验收。Windows 使用 C++17 编译 llama.cpp 子工程，保留 Worker 自身的 C++20。

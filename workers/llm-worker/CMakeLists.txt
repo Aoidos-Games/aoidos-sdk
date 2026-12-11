@@ -26,6 +26,8 @@ if(AOIDOS_ENABLE_LLAMA)
   set(LLAMA_BUILD_MTMD OFF CACHE BOOL "" FORCE)
   set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
   set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
+  # 上游 b13146 的模板代码依赖 C++17 UTF-8 字面量语义。
+  set(CMAKE_CXX_STANDARD 17)
   add_subdirectory("${LLAMA_SRC_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/llama-cpp")
   target_link_libraries(aoidos-llm-worker PRIVATE llama)
   target_compile_definitions(aoidos-llm-worker PRIVATE AOIDOS_WITH_LLAMA=1)
