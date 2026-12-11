@@ -24,10 +24,12 @@ from _sdk_common import (
     cpu_count,
     ensure_source_checkout,
     load_upstream_manifest,
+    make_libs_relocatable,
     package_directory,
     repo_root,
     run_cmd,
     run_compliance_gate,
+    runtime_library_env,
     verify_dynamic_libs,
 )
 
@@ -170,15 +172,33 @@ def build_ffmpeg(
     build_dir.mkdir(parents=True, exist_ok=True)
     flags = build_ffmpeg_configure_flags(target, prefix_dir)
 
-    configure_path = (src_dir / "configure").as_posix()
     if target == "win-x64":
-        bash = shutil.which("bash") or "bash"
-        run_cmd([bash, configure_path, *flags], cwd=build_dir, env=env)
+        msys_bin = Path("C:/msys64/usr/bin")
+        msys_bash = msys_bin / "bash.exe"
+        msys_make = msys_bin / "make.exe"
+        bash = str(msys_bash) if msys_bash.is_file() else (shutil.which("bash") or "bash")
+        make = str(msys_make) if msys_make.is_file() else "make"
+        # FFmpeg --toolchain=msvc 依赖 cl.exe 版本横幅探测，移除外部 CC/CXX/CL 避免冲突；
+        # 同时移除 Git\usr\bin 避免两个不同 MSYS2 运行时混用导致 awk/sed 反斜杠转义破坏，
+        # 并将 C:\msys64\usr\bin 追加到 MSVC 之后（绝不遮蔽 MSVC link.exe）
+        ff_env = env.copy()
+        ff_env.pop("CC", None)
+        ff_env.pop("CXX", None)
+        ff_env.pop("CL", None)
+        if msys_bin.is_dir():
+            raw_paths = [p for p in ff_env.get("PATH", "").split(os.pathsep) if p]
+            filtered = [p for p in raw_paths if "git\\usr\\bin" not in p.lower() and "git/usr/bin" not in p.lower()]
+            filtered.append(str(msys_bin))
+            ff_env["PATH"] = os.pathsep.join(filtered)
+        configure_path = (src_dir / "configure").as_posix()
+        run_cmd([bash, configure_path, *flags], cwd=build_dir, env=ff_env)
+        run_cmd([make, f"-j{cpu_count()}"], cwd=build_dir, env=ff_env)
+        run_cmd([make, "install"], cwd=build_dir, env=ff_env)
     else:
+        configure_path = (src_dir / "configure").as_posix()
         run_cmd([configure_path, *flags], cwd=build_dir, env=env)
-
-    run_cmd(["make", f"-j{cpu_count()}"], cwd=build_dir, env=env)
-    run_cmd(["make", "install"], cwd=build_dir, env=env)
+        run_cmd(["make", f"-j{cpu_count()}"], cwd=build_dir, env=env)
+        run_cmd(["make", "install"], cwd=build_dir, env=env)
     print("[aoidos-sdk] 完成构建并安装 ffmpeg (LGPL)")
 
 
@@ -265,7 +285,16 @@ def verify_ffmpeg_lgpl_metadata(prefix_dir: Path) -> None:
                 str(probe_bin),
             ]
         )
-        out = subprocess.check_output([str(probe_bin)], text=True)
+        probe = subprocess.run(
+            [str(probe_bin)],
+            text=True,
+            capture_output=True,
+            check=False,
+            env=runtime_library_env(prefix_dir / "lib"),
+        )
+        if probe.returncode != 0:
+            raise RuntimeError(f"LGPL 冒烟程序运行失败（退出码 {probe.returncode}）：{probe.stderr.strip()}")
+        out = probe.stdout
         print(out.strip())
         run_cmd(
             [
@@ -337,7 +366,7 @@ def main() -> int:
         build_root / "harfbuzz-build",
         prefix_dir,
         env,
-        ["-Dtests=disabled", "-Ddocs=disabled", "-Dbenchmark=disabled", "-Dutilities=disabled"],
+        ["-Dcpp_std=c++14", "-Dtests=disabled", "-Ddocs=disabled", "-Dbenchmark=disabled", "-Dutilities=disabled"],
     )
 
     libass_opts = ["-Dtest=false", "-Dprofile=false", "-Dlibunibreak=disabled"]
@@ -361,7 +390,8 @@ def main() -> int:
     build_ffmpeg(sources["ffmpeg"], build_root / "ffmpeg-build", prefix_dir, args.target, env)
     build_media_bridge(root, build_root / "bridge-build", prefix_dir, args.target, env)
 
-    # 3. 运行时 LGPL 符号与动态库依赖核验
+    # 3. 改写为可重定位动态库，再执行运行时 LGPL 符号与动态库依赖核验
+    make_libs_relocatable(prefix_dir / "lib", args.target, build_root)
     verify_ffmpeg_lgpl_metadata(prefix_dir)
     verify_dynamic_libs(prefix_dir / "lib", args.target, build_root)
     if (prefix_dir / "bin").is_dir():

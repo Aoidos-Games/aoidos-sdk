@@ -80,7 +80,9 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y meson ninja-build nasm pkg-config libfontconfig1-dev libva-dev libvulkan-dev glslc
+          sudo apt-get install -y clang lld meson ninja-build nasm pkg-config patchelf libfontconfig1-dev libva-dev libvulkan-dev glslc spirv-headers
+          echo "CC=clang" >> "$GITHUB_ENV"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
 
       - name: Install native build tools (macOS)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'macos-arm64' }}
@@ -95,6 +97,20 @@ jobs:
         run: |
           choco install -y ninja nasm pkgconfiglite
           uv tool install meson
+          if (Test-Path "C:\msys64\usr\bin\pacman.exe") {
+            & "C:\msys64\usr\bin\pacman.exe" -S --noconfirm --needed make
+          }
+          if (-not (Get-Command clang-cl -ErrorAction SilentlyContinue)) {
+            if (Test-Path "C:\Program Files\LLVM\bin\clang-cl.exe") {
+              "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            } else {
+              choco install -y llvm
+              "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+          "CC=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CXX=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CL=/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Dry-run build configurations
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
@@ -103,12 +119,17 @@ jobs:
           uv run python scripts/build-ggml.py --target "${{ matrix.target }}" --dry-run
           uv run python scripts/build-workers.py --target "${{ matrix.target }}" --dry-run
 
-      - name: Build media, ggml & workers
+      - name: Build media (LGPL FFmpeg + libass + bridge)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
-        run: |
-          uv run python scripts/build-media.py --target "${{ matrix.target }}"
-          uv run python scripts/build-ggml.py --target "${{ matrix.target }}"
-          uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all
+        run: uv run python scripts/build-media.py --target "${{ matrix.target }}"
+
+      - name: Build ggml dynamic backends
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: uv run python scripts/build-ggml.py --target "${{ matrix.target }}"
+
+      - name: Build AI workers
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all
 
       - name: Upload dist archives
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}

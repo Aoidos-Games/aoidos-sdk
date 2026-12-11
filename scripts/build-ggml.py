@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from _sdk_common import (
     cpu_count,
     ensure_source_checkout,
     load_upstream_manifest,
+    make_libs_relocatable,
     package_directory,
     repo_root,
     run_cmd,
@@ -40,8 +42,17 @@ def build_ggml_cmake_flags(target: str, prefix_dir: Path, *, cuda: bool) -> list
         "-DGGML_CPU=ON",
         "-DGGML_CPU_ALL_VARIANTS=ON",
         "-DGGML_NATIVE=OFF",
+        "-DGGML_CCACHE=OFF",
         "-DGGML_BUILD_TESTS=OFF",
         "-DGGML_BUILD_EXAMPLES=OFF",
+        "-DLLAMA_BUILD_COMMON=OFF",
+        "-DLLAMA_BUILD_TESTS=OFF",
+        "-DLLAMA_BUILD_EXAMPLES=OFF",
+        "-DLLAMA_BUILD_TOOLS=OFF",
+        "-DLLAMA_BUILD_SERVER=OFF",
+        "-DLLAMA_BUILD_APP=OFF",
+        "-DLLAMA_BUILD_MTMD=OFF",
+        "-DLLAMA_CURL=OFF",
     ]
 
     if cuda:
@@ -64,15 +75,20 @@ def build_ggml_cmake_flags(target: str, prefix_dir: Path, *, cuda: bool) -> list
             ]
         )
     else:
+        enable_vulkan = target == "linux-x64" or bool(os.environ.get("VULKAN_SDK"))
         flags.extend(
             [
-                "-DGGML_VULKAN=ON",
+                f"-DGGML_VULKAN={'ON' if enable_vulkan else 'OFF'}",
                 "-DGGML_METAL=OFF",
                 "-DGGML_CUDA=OFF",
             ]
         )
         if target == "linux-x64":
             flags.append("-DCMAKE_INSTALL_RPATH=$ORIGIN")
+        elif target == "win-x64":
+            # llama.cpp 的 GGML_CPU_ALL_VARIANTS 在 MSVC 分支仅传 /arch:AVX2 而不传 -mavxvnni，
+            # clang-cl 会拒绝 alderlake 的 avxvnni 内联指令，因此 Windows ggml 显式使用原生 cl.exe（同为 MSVC ABI）
+            flags.extend(["-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_COMPILER=cl"])
 
     return flags
 
@@ -99,6 +115,8 @@ def stage_ggml_artifacts(prefix_dir: Path, stage_dir: Path, *, cuda: bool) -> No
     matched = 0
     for file_path in candidates:
         lower = file_path.name.lower()
+        if "ggml" not in lower:
+            continue
         is_cuda_lib = "ggml-cuda" in lower
         if cuda and not is_cuda_lib:
             continue
@@ -158,30 +176,40 @@ def main() -> int:
 
     run_compliance_gate(root)
     llama_src = ensure_source_checkout("llama.cpp", llama_info, cache_dir)
-    ggml_src = llama_src / "ggml"
-    if not ggml_src.is_dir():
-        raise FileNotFoundError(f"未在 llama.cpp 源码中找到 ggml 子目录: {ggml_src}")
+    if not (llama_src / "CMakeLists.txt").is_file():
+        raise FileNotFoundError(f"未在 llama.cpp 源码中找到 CMakeLists.txt: {llama_src}")
 
     cmake_build_dir = build_root / "cmake-build"
     if cmake_build_dir.exists():
         shutil.rmtree(cmake_build_dir)
 
+    ggml_env = os.environ.copy()
+    if args.target == "win-x64":
+        ggml_env.pop("CC", None)
+        ggml_env.pop("CXX", None)
+        ggml_env.pop("CL", None)
+
     run_cmd(
         [
             "cmake",
             "-S",
-            str(ggml_src),
+            str(llama_src),
             "-B",
             str(cmake_build_dir),
             "-G",
             "Ninja",
             *cmake_flags,
-        ]
+        ],
+        env=ggml_env,
     )
-    run_cmd(["cmake", "--build", str(cmake_build_dir), "--config", "Release", "--parallel", str(cpu_count())])
-    run_cmd(["cmake", "--install", str(cmake_build_dir), "--config", "Release"])
+    run_cmd(
+        ["cmake", "--build", str(cmake_build_dir), "--config", "Release", "--parallel", str(cpu_count())],
+        env=ggml_env,
+    )
+    run_cmd(["cmake", "--install", str(cmake_build_dir), "--config", "Release"], env=ggml_env)
 
     stage_ggml_artifacts(prefix_dir, stage_dir, cuda=args.cuda)
+    make_libs_relocatable(stage_dir / "lib", args.target, build_root)
     verify_dynamic_libs(stage_dir / "lib", args.target, build_root)
     copy_third_party_licenses(stage_dir, {"llama.cpp": llama_src}, root)
 

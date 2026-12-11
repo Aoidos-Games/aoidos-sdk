@@ -129,6 +129,58 @@ def copy_third_party_licenses(
             raise FileNotFoundError(f"未在组件 {name} 源码目录 {src_dir} 中找到许可证文件")
 
 
+def make_libs_relocatable(lib_dir: Path, target: str, build_root: Path) -> None:
+    """将产物动态库改写为可重定位形式，消除构建机绝对路径。
+
+    - linux-x64：使用 `patchelf` 将所有共享库 RUNPATH 统一设为 `$ORIGIN`，
+      保证同目录依赖链（libass -> harfbuzz/freetype/fribidi）可在任意位置解析；
+    - macos-arm64：使用 `install_name_tool` 将自身 install_name 改为 `@rpath/<name>`、
+      将指向构建目录的依赖改写为 `@rpath/<name>` 并追加 `@loader_path` rpath，最后 ad-hoc 重签名；
+    - win-x64：DLL 按同目录搜索，无需处理。
+    """
+    if not lib_dir.is_dir() or target == "win-x64":
+        return
+
+    build_marker = build_root.resolve().as_posix()
+    if target == "linux-x64":
+        patchelf = shutil.which("patchelf")
+        if not patchelf:
+            raise FileNotFoundError("linux-x64 构建需要 patchelf 以生成可重定位 RUNPATH")
+        libs = sorted(p for p in lib_dir.rglob("*.so*") if p.is_file() and not p.is_symlink())
+        for lib in libs:
+            run_cmd([patchelf, "--set-rpath", "$ORIGIN", str(lib)])
+        return
+
+    if target == "macos-arm64":
+        libs = sorted(p for p in lib_dir.rglob("*.dylib") if p.is_file() and not p.is_symlink())
+        for lib in libs:
+            run_cmd(["install_name_tool", "-id", f"@rpath/{lib.name}", str(lib)])
+            deps = subprocess.check_output(["otool", "-L", str(lib)], text=True)
+            for line in deps.splitlines()[1:]:
+                dep = line.strip().split(" (", 1)[0]
+                if dep.startswith(build_marker):
+                    run_cmd(["install_name_tool", "-change", dep, f"@rpath/{Path(dep).name}", str(lib)])
+            rpaths = subprocess.check_output(["otool", "-l", str(lib)], text=True)
+            for raw in rpaths.split("cmd LC_RPATH")[1:]:
+                for entry in raw.splitlines():
+                    entry = entry.strip()
+                    if entry.startswith("path ") and build_marker in entry:
+                        stale = entry[len("path ") :].split(" (offset", 1)[0]
+                        run_cmd(["install_name_tool", "-delete_rpath", stale, str(lib)])
+            if "@loader_path" not in rpaths:
+                run_cmd(["install_name_tool", "-add_rpath", "@loader_path", str(lib)])
+            run_cmd(["codesign", "--force", "--sign", "-", str(lib)])
+
+
+def runtime_library_env(lib_dir: Path) -> dict[str, str]:
+    """构造可在构建机直接运行冒烟程序的动态库搜索路径环境变量。"""
+    env = os.environ.copy()
+    for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        existing = env.get(key, "")
+        env[key] = os.pathsep.join(filter(None, [str(lib_dir), existing]))
+    return env
+
+
 def verify_dynamic_libs(lib_dir: Path, target: str, build_root: Path) -> None:
     """核对产物动态库未引入禁止的 GPL 宿主库，且未泄漏构建机绝对路径 RPATH。"""
     if not lib_dir.is_dir():
@@ -150,11 +202,13 @@ def verify_dynamic_libs(lib_dir: Path, target: str, build_root: Path) -> None:
         libs = sorted(p for p in lib_dir.rglob("*.dylib") if p.is_file() and not p.is_symlink())
         for lib in libs:
             out = subprocess.check_output(["otool", "-L", str(lib)], text=True, stderr=subprocess.STDOUT)
-            lower = out.lower()
+            # 跳过首行输入文件路径本身，仅扫描 install_name 与依赖条目
+            dep_lines = "\n".join(out.splitlines()[1:])
+            lower = dep_lines.lower()
             for forbidden in FORBIDDEN_RUNTIME_LIBS:
                 if forbidden in lower:
                     raise RuntimeError(f"{lib.name} 检测到禁止的外部动态库依赖: {forbidden}")
-            if build_marker in out:
+            if build_marker in dep_lines:
                 raise RuntimeError(f"{lib.name} 检测到构建机绝对路径 install_name 泄漏: {build_marker}")
     elif target == "win-x64":
         dumpbin = shutil.which("dumpbin")
