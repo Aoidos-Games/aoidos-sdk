@@ -85,6 +85,9 @@ def build_ggml_cmake_flags(target: str, prefix_dir: Path, *, cuda: bool) -> list
         )
         if target == "linux-x64":
             flags.append("-DCMAKE_INSTALL_RPATH=$ORIGIN")
+        elif target == "win-x64":
+            # Windows clang-cl 下 ggml-cpu-alderlake 的 llamafile/sgemm.cpp 缺少 -mavxvnni 目标特性
+            flags.append("-DGGML_LLAMAFILE=OFF")
 
     return flags
 
