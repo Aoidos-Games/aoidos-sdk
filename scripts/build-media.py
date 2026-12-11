@@ -86,8 +86,6 @@ def build_ffmpeg_configure_flags(target: str, prefix_dir: Path) -> list[str]:
                 "--enable-dxva2",
             ]
         )
-        if shutil.which("clang-cl"):
-            flags.extend(["--cc=clang-cl", "--cxx=clang-cl"])
     else:
         raise ValueError(f"不支持的 target: {target}")
 
@@ -181,7 +179,11 @@ def build_ffmpeg(
         bash = str(msys_bash) if msys_bash.is_file() else (shutil.which("bash") or "bash")
         make = str(msys_make) if msys_make.is_file() else "make"
         # 将 MSYS2 usr/bin 追加到 PATH 末尾（绝不前置，避免遮蔽 MSVC link.exe）
+        # FFmpeg --toolchain=msvc 依赖 cl.exe 版本横幅探测，移除外部 CC/CXX 避免冲突
         ff_env = env.copy()
+        ff_env.pop("CC", None)
+        ff_env.pop("CXX", None)
+        ff_env.pop("CL", None)
         if msys_bin.is_dir():
             ff_env["PATH"] = os.pathsep.join(filter(None, [ff_env.get("PATH", ""), str(msys_bin)]))
         configure_path = (src_dir / "configure").as_posix()
