@@ -10,6 +10,15 @@ on:
         description: "从已有 SDK 版本标签构建；留空时使用工作流所选分支"
         type: string
         default: ""
+      platform:
+        description: "手动复建一个平台时使用；完整发布请选择 all"
+        type: choice
+        default: all
+        options:
+          - all
+          - linux-x64
+          - macos-arm64
+          - win-x64
       dry_run:
         description: "仅运行三平台配置与合规自检，不发布 GitHub Release"
         type: boolean
@@ -64,14 +73,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: linux-x64
-            os: ubuntu-24.04
-          - target: win-x64
-            os: windows-latest
-          - target: macos-arm64
-            os: macos-26
-    runs-on: ${{ matrix.os }}
+        target: ${{ fromJSON(inputs.platform != '' && inputs.platform != 'all' && format('["{0}"]', inputs.platform) || '["linux-x64", "win-x64", "macos-arm64"]') }}
+    runs-on: ${{ matrix.target == 'linux-x64' && 'ubuntu-24.04' || matrix.target == 'win-x64' && 'windows-latest' || 'macos-26' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -145,8 +148,18 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         run: uv run python scripts/build-ggml.py --target "${{ matrix.target }}"
 
-      - name: Build AI workers
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+      - name: Build AI workers (Linux and macOS)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target != 'win-x64' }}
+        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all --with-upstream
+
+      - name: Build AI workers with MSVC and no compiler cache (Windows)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
+        env:
+          CC: cl
+          CXX: cl
+          CL: ""
+          CMAKE_C_COMPILER_LAUNCHER: "cmake;-E;env"
+          CMAKE_CXX_COMPILER_LAUNCHER: "cmake;-E;env"
         run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all --with-upstream
 
       - name: Set up optional CUDA build toolchain
