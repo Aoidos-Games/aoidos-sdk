@@ -86,8 +86,9 @@ def build_ggml_cmake_flags(target: str, prefix_dir: Path, *, cuda: bool) -> list
         if target == "linux-x64":
             flags.append("-DCMAKE_INSTALL_RPATH=$ORIGIN")
         elif target == "win-x64":
-            # Windows clang-cl 下 ggml-cpu-alderlake 的 llamafile/sgemm.cpp 缺少 -mavxvnni 目标特性
-            flags.append("-DGGML_LLAMAFILE=OFF")
+            # llama.cpp 的 GGML_CPU_ALL_VARIANTS 在 MSVC 分支仅传 /arch:AVX2 而不传 -mavxvnni，
+            # clang-cl 会拒绝 alderlake 的 avxvnni 内联指令，因此 Windows ggml 显式使用原生 cl.exe（同为 MSVC ABI）
+            flags.extend(["-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_COMPILER=cl"])
 
     return flags
 
@@ -182,6 +183,12 @@ def main() -> int:
     if cmake_build_dir.exists():
         shutil.rmtree(cmake_build_dir)
 
+    ggml_env = os.environ.copy()
+    if args.target == "win-x64":
+        ggml_env.pop("CC", None)
+        ggml_env.pop("CXX", None)
+        ggml_env.pop("CL", None)
+
     run_cmd(
         [
             "cmake",
@@ -192,10 +199,14 @@ def main() -> int:
             "-G",
             "Ninja",
             *cmake_flags,
-        ]
+        ],
+        env=ggml_env,
     )
-    run_cmd(["cmake", "--build", str(cmake_build_dir), "--config", "Release", "--parallel", str(cpu_count())])
-    run_cmd(["cmake", "--install", str(cmake_build_dir), "--config", "Release"])
+    run_cmd(
+        ["cmake", "--build", str(cmake_build_dir), "--config", "Release", "--parallel", str(cpu_count())],
+        env=ggml_env,
+    )
+    run_cmd(["cmake", "--install", str(cmake_build_dir), "--config", "Release"], env=ggml_env)
 
     stage_ggml_artifacts(prefix_dir, stage_dir, cuda=args.cuda)
     make_libs_relocatable(stage_dir / "lib", args.target, build_root)
