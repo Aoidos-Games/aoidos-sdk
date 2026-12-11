@@ -360,7 +360,7 @@ def main() -> int:
         build_root / "harfbuzz-build",
         prefix_dir,
         env,
-        ["-Dtests=disabled", "-Ddocs=disabled", "-Dbenchmark=disabled", "-Dutilities=disabled"],
+        ["-Dcpp_std=c++14", "-Dtests=disabled", "-Ddocs=disabled", "-Dbenchmark=disabled", "-Dutilities=disabled"],
     )
 
     libass_opts = ["-Dtest=false", "-Dprofile=false", "-Dlibunibreak=disabled"]
