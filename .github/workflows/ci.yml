@@ -23,7 +23,7 @@ on:
         description: Select a module to validate
         type: choice
         default: all
-        options: [all, media, workers, quality]
+        options: [all, media, workers, ggml, quality]
 
 permissions:
   contents: read
@@ -40,6 +40,7 @@ jobs:
     outputs:
       media: ${{ steps.scope.outputs.media }}
       workers: ${{ steps.scope.outputs.workers }}
+      ggml: ${{ steps.scope.outputs.ggml }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,13 +68,13 @@ jobs:
         run: uv python install
 
       - name: Check Python formatting (ruff format)
-        run: uv run --group dev ruff format --check scripts/
+        run: uv run --group dev ruff format --check scripts/ .github/ci
 
       - name: Lint Python scripts (ruff check)
-        run: uv run --group dev ruff check scripts/
+        run: uv run --group dev ruff check scripts/ .github/ci
 
       - name: Static type check Python scripts (ty)
-        run: uv run --group dev ty check scripts/
+        run: uv run --group dev ty check scripts/ .github/ci
 
       - name: Run upstream manifest & LGPL compliance gate
         run: uv run python scripts/check-compliance.py
@@ -233,6 +234,10 @@ jobs:
           CMAKE_C_COMPILER_LAUNCHER: "cmake;-E;env"
           CMAKE_CXX_COMPILER_LAUNCHER: "cmake;-E;env"
         run: uv run python scripts/build-workers.py --target win-x64 --worker all --with-upstream --require-gpu-backend vulkan
+
+      - name: Build and package standalone GGML
+        if: needs.changes.outputs.ggml == 'true'
+        run: uv run python scripts/build-ggml.py --target "${{ matrix.target }}" --require-gpu-backend "${{ matrix.target == 'macos-arm64' && 'metal' || 'vulkan' }}"
 
       - name: Verify manifest generation from packaged artifacts
         run: uv run python scripts/generate-manifest.py --dist-dir dist

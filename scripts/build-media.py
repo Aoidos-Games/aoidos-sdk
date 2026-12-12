@@ -145,13 +145,17 @@ def build_dav1d(src_dir: Path, build_dir: Path, prefix_dir: Path, target: str, e
     """为 FFmpeg 构建带 SIMD 与高位深支持的私有 dav1d 静态库。"""
     if prefix_dir.exists():
         shutil.rmtree(prefix_dir)
+    options = ["-Dbitdepths=8,16", "-Denable_asm=true", "-Denable_tools=false", "-Denable_tests=false"]
+    if target == "win-x64":
+        # 静态 dav1d 与 FFmpeg 的 cl.exe 使用同一种 CRT（未指定 /MD 时默认 /MT）。
+        options.append("-Db_vscrt=mt")
     build_meson_project(
         "dav1d",
         src_dir,
         build_dir,
         prefix_dir,
         env,
-        ["-Dbitdepths=8,16", "-Denable_asm=true", "-Denable_tools=false", "-Denable_tests=false"],
+        options,
         default_library="static",
     )
     lib_dir = prefix_dir / "lib"
