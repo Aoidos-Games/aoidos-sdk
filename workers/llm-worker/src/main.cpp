@@ -3,6 +3,7 @@
 
 #include "ipc_framing.hpp"
 #include "json.hpp"
+#include "utf8_paths.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -182,7 +183,7 @@ std::filesystem::path executable_directory(const char* argv0) {
   if (count > 0) { executable_file.resize(static_cast<size_t>(count)); return std::filesystem::path(executable_file).parent_path(); }
 #endif
   std::error_code ec;
-  const auto fallback_path = std::filesystem::absolute(argv0, ec);
+  const auto fallback_path = std::filesystem::absolute(aoidos::paths::from_utf8(argv0), ec);
   return ec ? std::filesystem::current_path() : fallback_path.parent_path();
 }
 
@@ -192,15 +193,25 @@ void load_dynamic_backends(const char* argv0) {
 #ifndef _WIN32
   plugin_dirs.push_back(executable_dir / ".." / "lib");
 #endif
-  if (const char* override_dir = std::getenv("AOIDOS_GGML_PLUGIN_DIR"); override_dir != nullptr && *override_dir != '\0') {
-    if (std::filesystem::is_directory(override_dir)) plugin_dirs.emplace_back(override_dir);
+  const auto override_dir =
+#ifdef _WIN32
+      aoidos::paths::environment_utf8(L"AOIDOS_GGML_PLUGIN_DIR");
+#else
+      [] {
+        const char* value = std::getenv("AOIDOS_GGML_PLUGIN_DIR");
+        return value == nullptr ? std::string{} : std::string(value);
+      }();
+#endif
+  if (!override_dir.empty()) {
+    const auto override_path = aoidos::paths::from_utf8(override_dir);
+    if (std::filesystem::is_directory(override_path)) plugin_dirs.push_back(override_path);
     else log_event("warning", "backend_path_missing", "AOIDOS_GGML_PLUGIN_DIR does not name a directory");
   }
   std::error_code ec;
   std::vector<std::string> loaded_dirs;
   for (const auto& plugin_dir : plugin_dirs) {
     if (!std::filesystem::is_directory(plugin_dir, ec)) continue;
-    const auto path = std::filesystem::weakly_canonical(plugin_dir, ec).string();
+    const auto path = aoidos::paths::to_utf8(std::filesystem::weakly_canonical(plugin_dir, ec));
     if (path.empty() || std::find(loaded_dirs.begin(), loaded_dirs.end(), path) != loaded_dirs.end()) continue;
     loaded_dirs.push_back(path);
     ggml_backend_load_all_from_path(path.c_str());
@@ -245,9 +256,15 @@ struct LlamaRuntime {
       return false;
     };
     if (!load(gpu_layers)) {
-      if (gpu_layers == 0) { error = "llama.cpp could not load the configured model on CPU"; return false; }
+      if (gpu_layers == 0) {
+        error = "llama.cpp could not load the configured model on CPU: " + model_path;
+        return false;
+      }
       log_event("warning", "backend_fallback", "GPU model initialization failed; retrying on CPU");
-      if (!load(0)) { error = "llama.cpp could not load the configured model on CPU"; return false; }
+      if (!load(0)) {
+        error = "llama.cpp could not load the configured model on CPU: " + model_path;
+        return false;
+      }
     }
     vocab = llama_model_get_vocab(model);
     if (vocab == nullptr) {
@@ -454,7 +471,7 @@ int run_ipc_loop(const Options& options, const char* argv0) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int worker_main(int argc, char** argv) {
   Options options;
   bool self_test = false;
   std::string error;
@@ -465,3 +482,16 @@ int main(int argc, char** argv) {
   if (self_test) return run_self_test();
   return run_ipc_loop(options, argv[0]);
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+  try {
+    return aoidos::paths::run_with_utf8_arguments(argc, argv, worker_main);
+  } catch (const std::exception& error) {
+    log_event("error", "arguments", error.what());
+    return 2;
+  }
+}
+#else
+int main(int argc, char** argv) { return worker_main(argc, argv); }
+#endif

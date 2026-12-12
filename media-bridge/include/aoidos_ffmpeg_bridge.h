@@ -72,19 +72,19 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_get_info(
     AoidosMediaInfo *out_info
 );
 
-/* 解码下一帧 RGBA8 视频帧：1 = 成功，0 = EOF，< 0 = 错误码。 */
+/* 解码下一帧 RGBA8 视频帧，pts_us 相对于容器起点。返回 1 表示成功，0 表示 EOF，负数表示错误。 */
 AOIDOS_MEDIA_API int32_t aoidos_decoder_next_video(
     AoidosDecoder *dec,
     AoidosVideoFrame *out_frame
 );
 
-/* 解码下一块交错 f32 PCM 音频：1 = 成功，0 = EOF，< 0 = 错误码。 */
+/* 解码下一块交错 f32 PCM 音频，pts_us 相对于容器起点。返回 1 表示成功，0 表示 EOF，负数表示错误。 */
 AOIDOS_MEDIA_API int32_t aoidos_decoder_next_audio(
     AoidosDecoder *dec,
     AoidosAudioChunk *out_chunk
 );
 
-/* 定位至目标微秒时间戳并清空解码器内部缓冲；返回 0 表示成功。 */
+/* 定位至从容器起点计时的微秒位置并清空解码缓冲，返回 0 表示成功。 */
 AOIDOS_MEDIA_API int32_t aoidos_decoder_seek(
     AoidosDecoder *dec,
     int64_t target_us

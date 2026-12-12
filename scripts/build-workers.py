@@ -20,6 +20,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -72,7 +73,67 @@ def decode_frames(raw: bytes) -> list[tuple[int, bytes]]:
     return frames
 
 
-def smoke_test_worker(binary_path: Path, worker_kind: str, sdk_version: str, abi_major: int) -> None:
+def smoke_test_asr_vad_modes(binary_path: Path, *, with_upstream: bool) -> None:
+    """验证 ASR VAD 环境变量默认值、显式开关与非法值错误。"""
+    for mode, expected in ((None, True), ("on", True), ("off", False)):
+        env = os.environ.copy()
+        if mode is None:
+            env.pop("AOIDOS_ASR_VAD_MODE", None)
+            label = "default"
+        else:
+            env["AOIDOS_ASR_VAD_MODE"] = mode
+            label = mode
+
+        command = [str(binary_path)]
+        # 打包 Silero 之前验证关闭 VAD 时仍可启动已配置模型的识别进程。
+        model_configured = mode == "off" and with_upstream
+        if model_configured:
+            command.extend(("--model", "unused-model-for-handshake.bin", "--cpu"))
+        proc = subprocess.run(
+            command,
+            input=encode_frame(FRAME_CONTROL_HELLO, b"") + encode_frame(FRAME_SHUTDOWN, b""),
+            capture_output=True,
+            check=True,
+            env=env,
+            timeout=10,
+        )
+        replies = decode_frames(proc.stdout)
+        if len(replies) != 1 or replies[0][0] != FRAME_CONTROL_HELLO:
+            raise RuntimeError(f"{binary_path.name} VAD={label} ControlHello 响应异常: {replies}")
+        hello = json.loads(replies[0][1].decode("utf-8"))
+        if hello.get("vad_enabled") is not expected:
+            raise RuntimeError(f"{binary_path.name} VAD={label} 期望 vad_enabled={expected}: {hello}")
+        if hello.get("inference") is not model_configured:
+            raise RuntimeError(f"{binary_path.name} VAD={label} 期望 inference={model_configured}: {hello}")
+
+    env = os.environ.copy()
+    env["AOIDOS_ASR_VAD_MODE"] = "invalid"
+    proc = subprocess.run(
+        [str(binary_path)],
+        input=b"",
+        capture_output=True,
+        env=env,
+        timeout=10,
+    )
+    if proc.returncode != 2 or proc.stdout:
+        raise RuntimeError(f"{binary_path.name} 非法 AOIDOS_ASR_VAD_MODE 应以状态码 2 退出且不输出 stdout")
+    stderr_lines = [line for line in proc.stderr.decode("utf-8").splitlines() if line.strip()]
+    try:
+        events = [json.loads(line) for line in stderr_lines]
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"{binary_path.name} 非法 VAD 模式错误日志不是 JSONL") from error
+    if not any(
+        event.get("event") == "environment" and event.get("message") == "AOIDOS_ASR_VAD_MODE must be 'on' or 'off'"
+        for event in events
+    ):
+        raise RuntimeError(f"{binary_path.name} 非法 VAD 模式缺少预期环境错误日志: {events}")
+
+    print(f"[aoidos-sdk] {binary_path.name} AOIDOS_ASR_VAD_MODE 默认/on/off/非法值冒烟验证通过。")
+
+
+def smoke_test_worker(
+    binary_path: Path, worker_kind: str, sdk_version: str, abi_major: int, *, with_upstream: bool
+) -> None:
     """对编译好的 Worker 可执行文件执行 --version、--self-test 与真实 IPC 帧往返验证。"""
     version_out = subprocess.check_output([str(binary_path), "--version"], text=True).strip()
     print(f"[aoidos-sdk] {binary_path.name} --version => {version_out}")
@@ -97,11 +158,14 @@ def smoke_test_worker(binary_path: Path, worker_kind: str, sdk_version: str, abi
         + encode_frame(FRAME_SHUTDOWN, b"")
     )
 
+    env = os.environ.copy()
+    env.pop("AOIDOS_ASR_VAD_MODE", None)
     proc = subprocess.run(
         [str(binary_path)],
         input=stdin_bytes,
         capture_output=True,
         check=True,
+        env=env,
     )
     replies = decode_frames(proc.stdout)
     if len(replies) != 3:
@@ -128,6 +192,41 @@ def smoke_test_worker(binary_path: Path, worker_kind: str, sdk_version: str, abi
     for line in stderr_lines:
         parsed = json.loads(line)
         assert "worker" in parsed and "event" in parsed
+
+    if worker_kind == "asr":
+        smoke_test_asr_vad_modes(binary_path, with_upstream=with_upstream)
+
+    if sys.platform == "win32" and with_upstream:
+        # 通过 Unicode CRT 命令行参数传入不存在的模型，验证 Worker 收到并保留完整 UTF-8 路径。
+        unicode_model = str(binary_path.parent / "模型路径回归" / "missing-model.gguf")
+        args = [str(binary_path), "--model", unicode_model]
+        if worker_kind == "asr":
+            args.extend(("--cpu",))
+            env = os.environ.copy()
+            env["AOIDOS_ASR_VAD_MODE"] = "off"
+            request = encode_frame(FRAME_AUDIO_PCM_CHUNK, b"\x00\x00\x80\x3f")
+        else:
+            args.extend(("--gpu-layers", "0"))
+            env = os.environ.copy()
+            request = encode_frame(FRAME_TRANSLATE_BATCH, b'{"lines":["hello"]}')
+        proc = subprocess.run(
+            args,
+            input=request + encode_frame(FRAME_SHUTDOWN, b""),
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+        errors = []
+        for kind, payload in decode_frames(proc.stdout):
+            if kind != FRAME_ERROR:
+                continue
+            decoded = payload.decode("utf-8")
+            errors.append(json.loads(decoded)["error"] if worker_kind == "llm" else decoded)
+        if proc.returncode != 0 or not any(unicode_model in error for error in errors):
+            raise RuntimeError(
+                f"{binary_path.name} 未完整保留 Windows Unicode 模型路径: returncode={proc.returncode}, errors={errors}"
+            )
+        print(f"[aoidos-sdk] {binary_path.name} Windows Unicode 模型路径冒烟验证通过。")
 
     print(f"[aoidos-sdk] {binary_path.name} 二进制帧 IPC 与 stderr JSONL 冒烟验证通过。")
 
@@ -314,7 +413,7 @@ def main() -> int:
         if args.target != "win-x64":
             make_libs_relocatable(stage_dir / "bin", args.target, root / "build", worker_modules=True)
             verify_dynamic_libs(stage_dir / "bin", args.target, root / "build")
-        smoke_test_worker(binary_path, kind, sdk_version, abi_major)
+        smoke_test_worker(binary_path, kind, sdk_version, abi_major, with_upstream=args.with_upstream)
         verify_dynamic_libs(lib_dir, args.target, root / "build")
 
         license_sources = {upstream_key: upstream_src} if upstream_src is not None else {}

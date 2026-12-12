@@ -2,11 +2,13 @@
 // 通过 stdin/stdout 长度前缀二进制帧与主进程通信，stderr 仅输出 JSON Lines 日志。
 
 #include "ipc_framing.hpp"
+#include "utf8_paths.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <limits>
@@ -19,7 +21,9 @@
 #include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -43,7 +47,21 @@ struct Options {
   std::optional<std::string> vad_model_path;
   std::string source_language = "auto";
   bool force_cpu = false;
+  bool vad_enabled = true;
 };
+
+bool read_vad_mode(Options& options, std::string& error) {
+  const char* const value = std::getenv("AOIDOS_ASR_VAD_MODE");
+  if (value == nullptr || std::string_view(value) == "on") {
+    return true;
+  }
+  if (std::string_view(value) == "off") {
+    options.vad_enabled = false;
+    return true;
+  }
+  error = "AOIDOS_ASR_VAD_MODE must be 'on' or 'off'";
+  return false;
+}
 
 std::optional<std::filesystem::path> executable_path(std::string_view argv0) {
   std::error_code ec;
@@ -75,7 +93,7 @@ std::optional<std::filesystem::path> executable_path(std::string_view argv0) {
     }
   }
 #endif
-  const std::filesystem::path input(argv0);
+  const auto input = aoidos::paths::from_utf8(argv0);
   if (input.has_parent_path()) {
     const auto actual = std::filesystem::canonical(input, ec);
     if (!ec) {
@@ -86,7 +104,7 @@ std::optional<std::filesystem::path> executable_path(std::string_view argv0) {
 }
 
 void discover_bundled_vad_model(int argc, char** argv, Options& options) {
-  if (options.vad_model_path.has_value() || !options.model_path.has_value()) {
+  if (!options.vad_enabled || options.vad_model_path.has_value() || !options.model_path.has_value()) {
     return;
   }
   const auto executable = executable_path(argc > 0 ? argv[0] : "");
@@ -101,8 +119,9 @@ void discover_bundled_vad_model(int argc, char** argv, Options& options) {
   std::error_code ec;
   for (const auto& candidate : candidates) {
     if (std::filesystem::is_regular_file(candidate, ec) && !ec) {
-      options.vad_model_path = candidate.string();
-      aoidos::ipc::log_jsonl(kWorkerName, "info", "vad_model", candidate.string());
+      const auto candidate_utf8 = aoidos::paths::to_utf8(candidate);
+      options.vad_model_path = candidate_utf8;
+      aoidos::ipc::log_jsonl(kWorkerName, "info", "vad_model", candidate_utf8);
       return;
     }
     ec.clear();
@@ -249,8 +268,8 @@ class Recognizer {
     params.language = options_.source_language == "auto" ? nullptr : options_.source_language.c_str();
     // nullptr 自动识别语言并继续解码，detect_language 则只识别语言。
     params.detect_language = false;
-    if (options_.vad_model_path.has_value()) {
-      params.vad = true;
+    params.vad = options_.vad_enabled && options_.vad_model_path.has_value();
+    if (params.vad) {
       params.vad_model_path = options_.vad_model_path->c_str();
       params.vad_params.max_speech_duration_s = 15.0f;
       params.vad_params.speech_pad_ms = 200;
@@ -318,7 +337,8 @@ int run_ipc_loop(const Options& options) {
                                 "\",\"version\":\"" + std::string(kWorkerVersion) +
                                 "\",\"abi_major\":" + std::to_string(aoidos::ipc::kAbiMajor) +
                                 ",\"backend\":" + json_quote(active_backend_label()) +
-                                ",\"inference\":" + (inference ? "true" : "false") + "}";
+                                ",\"inference\":" + (inference ? "true" : "false") +
+                                ",\"vad_enabled\":" + (options.vad_enabled ? "true" : "false") + "}";
         aoidos::ipc::write_frame(std::cout, aoidos::ipc::FrameType::ControlHello,
                                  aoidos::ipc::bytes_from_string(ack));
         break;
@@ -400,7 +420,7 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error) 
     return false;
   }
 #endif
-  if (options.vad_model_path.has_value() && !options.model_path.has_value()) {
+  if (options.vad_enabled && options.vad_model_path.has_value() && !options.model_path.has_value()) {
     error = "--vad-model requires --model";
     return false;
   }
@@ -409,7 +429,7 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error) 
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int worker_main(int argc, char** argv) {
   Options options;
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg(argv[i]);
@@ -424,12 +444,17 @@ int main(int argc, char** argv) {
     if (arg == "--help" || arg == "-h") {
       std::cout << "用法: " << kWorkerName
                 << " [--model <path>] [--vad-model <path>] [--source-language <code|auto>] [--cpu]\n"
+                << "AOIDOS_ASR_VAD_MODE=off 可关闭语音活动检测，默认为 on。\n"
                 << "无参数启动时进入 stdin/stdout 二进制帧 IPC 托管模式。\n";
       return 0;
     }
   }
 
   std::string error;
+  if (!read_vad_mode(options, error)) {
+    aoidos::ipc::log_jsonl(kWorkerName, "error", "environment", error);
+    return 2;
+  }
   if (!parse_options(argc, argv, options, error)) {
     aoidos::ipc::log_jsonl(kWorkerName, "error", "arguments", error);
     return 2;
@@ -437,19 +462,34 @@ int main(int argc, char** argv) {
   discover_bundled_vad_model(argc, argv, options);
 #ifdef AOIDOS_WITH_WHISPER
   if (options.model_path.has_value()) {
-    if (!options.vad_model_path.has_value()) {
+    if (options.vad_enabled && !options.vad_model_path.has_value()) {
       aoidos::ipc::log_jsonl(kWorkerName, "error", "arguments", "bundled Silero model missing; set --vad-model");
       return 2;
     }
     ggml_log_set(whisper_log_callback, nullptr);
     if (auto path = executable_path(argc > 0 ? argv[0] : "")) {
       const auto bin_dir = path->parent_path();
-      ggml_backend_load_all_from_path(bin_dir.string().c_str());
+      const auto bin_dir_utf8 = aoidos::paths::to_utf8(bin_dir);
+      ggml_backend_load_all_from_path(bin_dir_utf8.c_str());
 #ifndef _WIN32
-      ggml_backend_load_all_from_path((bin_dir.parent_path() / "lib").string().c_str());
+      const auto lib_dir_utf8 = aoidos::paths::to_utf8(bin_dir.parent_path() / "lib");
+      ggml_backend_load_all_from_path(lib_dir_utf8.c_str());
 #endif
     }
   }
 #endif
   return run_ipc_loop(options);
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+  try {
+    return aoidos::paths::run_with_utf8_arguments(argc, argv, worker_main);
+  } catch (const std::exception& error) {
+    aoidos::ipc::log_jsonl(kWorkerName, "error", "arguments", error.what());
+    return 2;
+  }
+}
+#else
+int main(int argc, char** argv) { return worker_main(argc, argv); }
+#endif
