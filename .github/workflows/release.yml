@@ -84,6 +84,8 @@ jobs:
         target: ${{ fromJSON(inputs.platform != '' && inputs.platform != 'all' && format('["{0}"]', inputs.platform) || '["linux-x64", "win-x64", "macos-arm64"]') }}
     runs-on: ${{ matrix.target == 'linux-x64' && 'ubuntu-24.04' || matrix.target == 'win-x64' && 'windows-2025' || 'macos-26' }}
     timeout-minutes: 180
+    env:
+      SDK_WINDOWS_CUDA: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' && !startsWith(inputs.source_tag, 'v0.1.0') && !startsWith(inputs.source_tag, 'v0.1.1') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -129,12 +131,12 @@ jobs:
         run: brew install meson ninja nasm pkg-config
 
       - name: Set up MSVC environment (Windows)
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' && !(github.event_name == 'workflow_dispatch' && inputs.include_cuda) }}
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' && env.SDK_WINDOWS_CUDA != 'true' }}
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
       - name: Set up CUDA-compatible MSVC v143 toolset (Windows)
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' }}
+        if: env.SDK_WINDOWS_CUDA == 'true'
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
@@ -155,7 +157,7 @@ jobs:
           Write-Host "Selected MSVC compiler: $($compiler.Source)"
           Write-Host "MSVC target architecture: $env:VSCMD_ARG_TGT_ARCH"
       - name: Verify CUDA MSVC v143 toolset
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' }}
+        if: env.SDK_WINDOWS_CUDA == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -172,7 +174,7 @@ jobs:
           Write-Host "Verified CUDA host compiler: $compilerPath"
 
       - name: Set up optional Windows CUDA build toolchain
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' }}
+        if: env.SDK_WINDOWS_CUDA == 'true'
         id: windows-cuda
         uses: ./.github/actions/setup-windows-cuda
 
@@ -259,7 +261,7 @@ jobs:
           CC=gcc CXX=g++ uv run python scripts/build-ggml.py --target linux-x64 --cuda
 
       - name: Build optional Windows CUDA backend package
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' }}
+        if: env.SDK_WINDOWS_CUDA == 'true'
         env:
           CC: cl
           CXX: cl

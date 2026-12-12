@@ -30,4 +30,4 @@ Windows PR 和发布构建使用同一 LunarG Vulkan SDK 1.4.363.1 安装步骤�
 
 Ubuntu 24.04 自带的 Vulkan 1.3.275 声明低于 FFmpeg 7.1.5 要求的 1.3.277。发布工作流校验 Khronos Vulkan-Headers `v1.3.290` 的提交 `b379292b2ab6df5771ba9870d53cf8b2c9295daf`，并将其头文件目录加入编译器的搜索路径。运行时继续使用系统 Vulkan loader。[FFmpeg 7.1.5 配置探测](https://github.com/FFmpeg/FFmpeg/blob/n7.1.5/configure)
 
-已推送标签的归档构建失败时，从修复后的工作流触发手动构建，设置 `source_tag` 为原 SDK 标签并关闭 `dry_run`。三平台产物从该标签重新编译，成功后获取 `sdk-release-dist` 中的归档与校验清单。发布使用已有标签。
+已推送标签的归档构建失败时，从修复后的工作流触发手动构建，设置 `source_tag` 为原 SDK 标签并关闭 `dry_run`。三平台产物从该标签重新编译，成功后获取 `sdk-release-dist` 中的归档与校验清单。发布使用已有标签。复建 `v0.1.0` 或 `v0.1.1` 时，`include_cuda` 仅添加 Linux CUDA 归档，和旧版工作流的目标一致。
