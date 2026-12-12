@@ -143,6 +143,8 @@ def build_meson_project(
 
 def build_dav1d(src_dir: Path, build_dir: Path, prefix_dir: Path, target: str, env: dict[str, str]) -> None:
     """为 FFmpeg 构建带 SIMD 与高位深支持的私有 dav1d 静态库。"""
+    if prefix_dir.exists():
+        shutil.rmtree(prefix_dir)
     build_meson_project(
         "dav1d",
         src_dir,
@@ -152,15 +154,18 @@ def build_dav1d(src_dir: Path, build_dir: Path, prefix_dir: Path, target: str, e
         ["-Dbitdepths=8,16", "-Denable_asm=true", "-Denable_tools=false", "-Denable_tests=false"],
         default_library="static",
     )
+    lib_dir = prefix_dir / "lib"
+    library = lib_dir / "libdav1d.a"
     if target == "win-x64":
-        lib_dir = prefix_dir / "lib"
         msvc_library = lib_dir / "dav1d.lib"
-        meson_library = lib_dir / "libdav1d.a"
-        if meson_library.is_file():
-            # Meson 用 .a 扩展名保存的静态归档仍是 COFF；FFmpeg MSVC 将 -ldav1d 转译为 dav1d.lib。
-            shutil.copyfile(meson_library, msvc_library)
-        elif not msvc_library.is_file():
-            raise FileNotFoundError(f"未找到 dav1d 的 MSVC 静态库：{msvc_library}")
+        if library.is_file():
+            # Meson 用 .a 扩展名保存的静态归档仍是 COFF。FFmpeg MSVC 将 -ldav1d 转译为 dav1d.lib。
+            shutil.copyfile(library, msvc_library)
+        library = msvc_library
+    pkg_config = lib_dir / "pkgconfig" / "dav1d.pc"
+    for path in (library, pkg_config):
+        if not path.is_file():
+            raise FileNotFoundError(f"缺少私有 dav1d 构建产物：{path}")
 
 
 def build_freetype(src_dir: Path, build_dir: Path, prefix_dir: Path, env: dict[str, str]) -> None:
