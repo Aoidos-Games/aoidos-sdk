@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import zipfile
 from pathlib import Path
 
 SUPPORTED_TARGETS = ("linux-x64", "macos-arm64", "win-x64")
+SUPPORTED_GPU_BACKENDS = ("vulkan", "metal")
 
 FORBIDDEN_RUNTIME_LIBS = (
     "libx264",
@@ -72,6 +74,7 @@ def ensure_source_checkout(component_name: str, component_info: dict, cache_dir:
     safe_ref = ref.replace("/", "_")
     dest = cache_dir / "src" / f"{component_name}-{safe_ref}"
     if (dest / ".git").exists():
+        _verify_source_checkout(dest, component_name, component_info)
         print(f"[aoidos-sdk] 复用已缓存源码: {dest}")
         return dest
 
@@ -90,7 +93,21 @@ def ensure_source_checkout(component_name: str, component_info: dict, cache_dir:
         run_cmd(["git", "remote", "add", "origin", repo_url], cwd=dest)
         run_cmd(["git", "fetch", "--depth", "1", "origin", ref], cwd=dest)
         run_cmd(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=dest)
+    _verify_source_checkout(dest, component_name, component_info)
     return dest
+
+
+def _verify_source_checkout(dest: Path, component_name: str, component_info: dict) -> None:
+    """按可选完整 commit 锁校验缓存源码，拒绝静默覆盖本地改动。"""
+    status = subprocess.check_output(["git", "status", "--porcelain"], cwd=dest, text=True)
+    if status.strip():
+        raise RuntimeError(f"上游源码缓存 {dest} 存在本地修改；请人工检查后处理，不会自动清理")
+    expected = component_info.get("commit")
+    if expected is None:
+        return
+    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dest, text=True).strip()
+    if actual != expected:
+        raise RuntimeError(f"上游源码 {component_name} 锁定 commit 不匹配：manifest={expected}，缓存={actual} ({dest})")
 
 
 def copy_third_party_licenses(
@@ -105,6 +122,9 @@ def copy_third_party_licenses(
 
     shutil.copy2(base / "LICENSE", stage_dir / "LICENSE")
     shutil.copy2(base / "THIRD_PARTY_LICENSES" / "README.md", lic_dir / "README.md")
+    manifest_copy = stage_dir / "manifests" / "upstream.json"
+    manifest_copy.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(base / "manifests" / "upstream.json", manifest_copy)
 
     for name, src_dir in sorted(component_sources.items()):
         copied = False
@@ -127,6 +147,11 @@ def copy_third_party_licenses(
                     break
         if not copied:
             raise FileNotFoundError(f"未在组件 {name} 源码目录 {src_dir} 中找到许可证文件")
+        if name == "ffmpeg":
+            lgpl_text = src_dir / "COPYING.LGPLv2.1"
+            if not lgpl_text.is_file():
+                raise FileNotFoundError(f"FFmpeg 源码缺少 LGPL 原文 COPYING.LGPLv2.1: {src_dir}")
+            shutil.copy2(lgpl_text, lic_dir / "ffmpeg-COPYING.LGPLv2.1")
 
 
 def make_libs_relocatable(lib_dir: Path, target: str, build_root: Path, *, worker_modules: bool = False) -> None:
@@ -153,9 +178,9 @@ def make_libs_relocatable(lib_dir: Path, target: str, build_root: Path, *, worke
         return
 
     if target == "macos-arm64":
-        libs = sorted(p for p in lib_dir.rglob("*.dylib") if p.is_file() and not p.is_symlink())
-        for lib in libs:
-            run_cmd(["install_name_tool", "-id", f"@rpath/{lib.name}", str(lib)])
+        for lib in macos_dynamic_files(lib_dir):
+            if lib.suffix == ".dylib":
+                run_cmd(["install_name_tool", "-id", f"@rpath/{lib.name}", str(lib)])
             deps = subprocess.check_output(["otool", "-L", str(lib)], text=True)
             for line in deps.splitlines()[1:]:
                 dep = line.strip().split(" (", 1)[0]
@@ -174,6 +199,15 @@ def make_libs_relocatable(lib_dir: Path, target: str, build_root: Path, *, worke
             run_cmd(["codesign", "--force", "--sign", "-", str(lib)])
 
 
+def macos_dynamic_files(lib_dir: Path) -> list[Path]:
+    """识别 macOS 的共享库与 CMake MODULE 后端。"""
+    return sorted(
+        path
+        for path in lib_dir.rglob("*")
+        if path.suffix in {".so", ".dylib"} and path.is_file() and not path.is_symlink()
+    )
+
+
 def runtime_library_env(lib_dir: Path) -> dict[str, str]:
     """构造可在构建机直接运行冒烟程序的动态库搜索路径环境变量。"""
     env = os.environ.copy()
@@ -184,7 +218,7 @@ def runtime_library_env(lib_dir: Path) -> dict[str, str]:
 
 
 def verify_dynamic_libs(lib_dir: Path, target: str, build_root: Path) -> None:
-    """核对产物动态库未引入禁止的 GPL 宿主库，且未泄漏构建机绝对路径 RPATH。"""
+    """核对依赖闭包、禁止的 GPL 宿主库及构建机绝对路径泄漏。"""
     if not lib_dir.is_dir():
         return
 
@@ -194,6 +228,16 @@ def verify_dynamic_libs(lib_dir: Path, target: str, build_root: Path) -> None:
         for lib in libs:
             out = subprocess.check_output(["ldd", str(lib)], text=True, stderr=subprocess.STDOUT)
             lower = out.lower()
+            missing = missing_linux_dependencies(out)
+            if lib.name.lower().startswith(("libggml-cuda", "ggml-cuda")):
+                # 独立 CUDA 包只带 ggml 插件；Toolkit 与驱动库由消费端运行环境提供。
+                missing = [
+                    name
+                    for name in missing
+                    if not CUDA_RUNTIME_LIB_RE.match(name) and not GGML_RUNTIME_LIB_RE.match(name)
+                ]
+            if missing:
+                raise RuntimeError(f"{lib.name} 存在未解析的动态库依赖: {', '.join(missing)}")
             for forbidden in FORBIDDEN_RUNTIME_LIBS:
                 if forbidden in lower:
                     raise RuntimeError(f"{lib.name} 检测到禁止的外部动态库依赖: {forbidden}")
@@ -201,8 +245,7 @@ def verify_dynamic_libs(lib_dir: Path, target: str, build_root: Path) -> None:
             if build_marker in rpath_out:
                 raise RuntimeError(f"{lib.name} 检测到构建机绝对路径 RPATH 泄漏: {build_marker}")
     elif target == "macos-arm64":
-        libs = sorted(p for p in lib_dir.rglob("*.dylib") if p.is_file() and not p.is_symlink())
-        for lib in libs:
+        for lib in macos_dynamic_files(lib_dir):
             out = subprocess.check_output(["otool", "-L", str(lib)], text=True, stderr=subprocess.STDOUT)
             # 跳过首行输入文件路径本身，仅扫描 install_name 与依赖条目
             dep_lines = "\n".join(out.splitlines()[1:])
@@ -251,3 +294,142 @@ def package_directory(stage_dir: Path, dist_dir: Path, package: str, target: str
 def cpu_count() -> int:
     """返回并发编译线程数。"""
     return max(1, os.cpu_count() or 2)
+
+
+def available_gpu_backend(target: str) -> str | None:
+    """返回本机构建环境可配置的目标 GPU 后端。"""
+    if target == "macos-arm64":
+        return "metal"
+    if target not in SUPPORTED_TARGETS:
+        raise ValueError(f"未知目标平台：{target}")
+    if shutil.which("glslc"):
+        return "vulkan"
+    vulkan_sdk = os.environ.get("VULKAN_SDK")
+    if vulkan_sdk:
+        shader_compiler = Path(vulkan_sdk) / "Bin" / ("glslc.exe" if target == "win-x64" else "glslc")
+        if shader_compiler.is_file():
+            return "vulkan"
+    return None
+
+
+def select_gpu_backend(target: str, required: str | None) -> str | None:
+    """选择平台默认后端，并在显式要求时检查构建工具链和平台匹配。"""
+    if required is not None and required not in SUPPORTED_GPU_BACKENDS:
+        raise ValueError(f"不支持的 GPU 后端：{required}")
+    expected = "metal" if target == "macos-arm64" else "vulkan"
+    if required is not None and required != expected:
+        raise ValueError(f"{target} 的 SDK Worker 需要 {expected} 后端，不能要求 {required}")
+
+    available = available_gpu_backend(target)
+    if required is not None and available != required:
+        if required == "vulkan":
+            raise RuntimeError("要求 Vulkan 后端，但未找到 glslc，请先配置 Vulkan SDK 和 VULKAN_SDK")
+        raise RuntimeError("要求 Metal 后端，但当前目标不是已配置的 macOS SDK 环境")
+    return available
+
+
+def verify_gpu_backend_artifact(stage_dir: Path, target: str, backend: str) -> None:
+    """确认 stage 中含有目标平台可动态加载的指定 GPU 后端插件。"""
+    # 两套锁定的 GGML 在类 Unix 平台都按 .so 发现 MODULE，包括 Darwin。
+    extension = ".dll" if target == "win-x64" else ".so"
+    expected = f"ggml-{backend}"
+    plugins = [
+        path
+        for path in stage_dir.rglob("*")
+        if path.is_file()
+        and path.suffix.lower() == extension
+        and path.stem.lower().removeprefix("lib").startswith(expected)
+    ]
+    if not plugins:
+        raise RuntimeError(f"{stage_dir} 未包含 {target} 的 {expected} 动态后端（预期扩展名 {extension}）")
+    if target == "win-x64" and backend == "vulkan":
+        verify_windows_plugin_load(plugins[0], stage_dir)
+
+
+def verify_windows_plugin_load(plugin: Path, stage_dir: Path) -> None:
+    """使用 Windows loader 验证 Vulkan 插件及其依赖可解析，不枚举 GPU 设备。"""
+    if os.name != "nt":
+        raise RuntimeError("Windows Vulkan 插件只能在 Windows Runner 上执行 DLL 装载验证")
+
+    search_dirs = {plugin.parent.resolve()}
+    search_dirs.update(path.parent.resolve() for path in stage_dir.rglob("*.dll"))
+    vulkan_sdk = os.environ.get("VULKAN_SDK")
+    if vulkan_sdk:
+        sdk_bin = Path(vulkan_sdk) / "Bin"
+        if sdk_bin.is_dir():
+            search_dirs.add(sdk_bin.resolve())
+
+    # Windows 会先匹配当前进程已加载的同名依赖。ASR 与 LLM 的 GGML ABI 分开，
+    # 因此每次从干净的进程验证一个归档，避免错误复用另一个 Worker 的 ggml-base.dll。
+    probe = """import ctypes
+import os
+import sys
+from contextlib import ExitStack
+
+with ExitStack() as stack:
+    for directory in sys.argv[2:]:
+        stack.enter_context(os.add_dll_directory(directory))
+    ctypes.WinDLL(sys.argv[1])
+"""
+    try:
+        subprocess.run(
+            [sys.executable, "-I", "-c", probe, str(plugin.resolve()), *map(str, sorted(search_dirs))],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f"无法装载 Vulkan 后端插件 {plugin} 或其 DLL 依赖：{error.stderr.strip()}") from error
+
+
+def write_cuda_runtime_note(stage_dir: Path, dependencies: list[str]) -> None:
+    """在可选 CUDA 插件包中记录由系统提供的运行时依赖。"""
+    toolkit = [
+        name
+        for name in dependencies
+        if re.match(r"^(?:lib)?(?:cudart|cublas|nvrtc|nvjitlink|nvfatbin|nvtoolsext)", name, re.IGNORECASE)
+    ]
+    lines = [
+        "# CUDA 后端运行时依赖",
+        "",
+        "此可选归档仅包含与对应 Worker GGML ABI 配套的 `ggml-cuda` 插件，不包含 NVIDIA 驱动或 Toolkit 动态库。",
+        "运行 CUDA 后端需要兼容的 NVIDIA 驱动，并确保驱动库 `libcuda.so.1` 可由系统动态加载器找到。",
+        "安装与构建版本匹配的 CUDA Toolkit runtime，将下列库放入系统 DLL 搜索路径或动态库搜索路径：",
+        "",
+    ]
+    lines.extend(f"- `{name}`" for name in toolkit)
+    if not toolkit:
+        lines.append(
+            "- 本构建未发现直接导入的 CUDA Toolkit runtime DLL；请按上游 GGML CUDA 运行时要求安装配套 Toolkit runtime。"
+        )
+    lines.extend(["", "SDK 不重新分发 NVIDIA 驱动或 Toolkit 库。", ""])
+    (stage_dir / "CUDA_RUNTIME.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+CUDA_RUNTIME_LIB_RE = re.compile(
+    r"^(?:lib)?(?:cuda|cudart|cublas(?:Lt)?|nvrtc|nvJitLink|nvfatbin|nvToolsExt)(?:[._-]|\d|$)",
+    re.IGNORECASE,
+)
+GGML_RUNTIME_LIB_RE = re.compile(r"^(?:lib)?ggml-(?:base|cpu)(?:[.-]|$)", re.IGNORECASE)
+
+
+def missing_linux_dependencies(ldd_output: str) -> list[str]:
+    """解析 ldd 的未解析依赖名。"""
+    missing: list[str] = []
+    for line in ldd_output.splitlines():
+        match = re.match(r"\s*(\S+)\s+=>\s+not found\s*$", line)
+        if match:
+            missing.append(match.group(1))
+    return missing
+
+
+def linux_cuda_runtime_dependencies(plugin: Path) -> list[str]:
+    """读取 CUDA 插件直接导入的 NVIDIA Toolkit 与驱动库名称。"""
+    output = subprocess.check_output(["ldd", str(plugin)], text=True, stderr=subprocess.STDOUT)
+    dependencies = []
+    for line in output.splitlines():
+        name = line.strip().split(" => ", 1)[0]
+        if (CUDA_RUNTIME_LIB_RE.match(name) or name.startswith("libcuda")) and name not in dependencies:
+            dependencies.append(name)
+    return sorted(dependencies)

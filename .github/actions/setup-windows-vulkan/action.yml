@@ -1,0 +1,47 @@
+name: Set up verified LunarG Vulkan SDK
+description: Installs the pinned x64 Vulkan SDK and verifies the headers and tools needed by GGML.
+
+runs:
+  using: composite
+  steps:
+    - name: Download, verify, and install Vulkan SDK
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $version = '1.4.363.1'
+        $expectedSha256 = 'c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a'
+        $installer = Join-Path $env:RUNNER_TEMP "vulkansdk-windows-X64-$version.exe"
+        $sdkRoot = Join-Path $env:RUNNER_TEMP "VulkanSDK\$version"
+        $url = "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe"
+        Invoke-WebRequest -Uri $url -OutFile $installer
+
+        $actualSha256 = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualSha256 -ne $expectedSha256) {
+          throw "Vulkan SDK SHA-256 mismatch. Expected $expectedSha256, received $actualSha256."
+        }
+
+        & $installer --root $sdkRoot --accept-licenses --default-answer --confirm-command install copy_only=1
+        if ($LASTEXITCODE -ne 0) {
+          throw "Vulkan SDK installer failed with exit code $LASTEXITCODE."
+        }
+
+        $requiredPaths = @(
+          (Join-Path $sdkRoot 'Include\vulkan\vulkan.h'),
+          (Join-Path $sdkRoot 'Lib\vulkan-1.lib'),
+          (Join-Path $sdkRoot 'Bin\glslc.exe')
+        )
+        foreach ($path in $requiredPaths) {
+          if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Vulkan SDK installation is missing a required file: $path"
+          }
+        }
+
+        & (Join-Path $sdkRoot 'Bin\glslc.exe') --version
+        if ($LASTEXITCODE -ne 0) {
+          throw 'The installed glslc executable did not start successfully.'
+        }
+
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        $newline = [System.Environment]::NewLine
+        [System.IO.File]::AppendAllText($env:GITHUB_ENV, "VULKAN_SDK=$sdkRoot${newline}VK_SDK_PATH=$sdkRoot$newline", $utf8NoBom)
+        [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$(Join-Path $sdkRoot 'Bin')$newline", $utf8NoBom)

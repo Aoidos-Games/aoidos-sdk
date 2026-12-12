@@ -34,7 +34,9 @@ from _sdk_common import (
     repo_root,
     run_cmd,
     run_compliance_gate,
+    select_gpu_backend,
     verify_dynamic_libs,
+    verify_gpu_backend_artifact,
 )
 
 FRAME_CONTROL_HELLO = 0x01
@@ -67,12 +69,15 @@ def decode_frames(raw: bytes) -> list[tuple[int, bytes]]:
     return frames
 
 
-def smoke_test_worker(binary_path: Path, worker_kind: str) -> None:
+def smoke_test_worker(binary_path: Path, worker_kind: str, sdk_version: str, abi_major: int) -> None:
     """对编译好的 Worker 可执行文件执行 --version、--self-test 与真实 IPC 帧往返验证。"""
     version_out = subprocess.check_output([str(binary_path), "--version"], text=True).strip()
     print(f"[aoidos-sdk] {binary_path.name} --version => {version_out}")
-    if "abi_major=1" not in version_out:
-        raise RuntimeError(f"{binary_path.name} --version 未声明 abi_major=1")
+    expected_prefix = f"{binary_path.stem} {sdk_version} "
+    if not version_out.startswith(expected_prefix):
+        raise RuntimeError(f"{binary_path.name} --version 未声明 SDK 版本 {sdk_version}: {version_out}")
+    if f"abi_major={abi_major}" not in version_out:
+        raise RuntimeError(f"{binary_path.name} --version 未声明 abi_major={abi_major}")
 
     subprocess.run([str(binary_path), "--self-test"], check=True)
 
@@ -105,7 +110,10 @@ def smoke_test_worker(binary_path: Path, worker_kind: str) -> None:
 
     assert hello_type == FRAME_CONTROL_HELLO, f"ControlHello 响应类型异常: {hello_type}"
     hello_json = json.loads(hello_payload.decode("utf-8"))
-    assert hello_json["abi_major"] == 1, f"ControlHello abi_major 异常: {hello_json}"
+    assert hello_json.get("version") == sdk_version, f"ControlHello SDK version 异常: {hello_json}"
+    assert hello_json["abi_major"] == abi_major, f"ControlHello abi_major 异常: {hello_json}"
+    assert type(hello_json.get("inference")) is bool, f"ControlHello inference 必须是布尔值: {hello_json}"
+    assert hello_json["inference"] is False, f"未配置模型时 inference 必须为 false: {hello_json}"
 
     assert ping_type == FRAME_PONG and ping_payload == b"heartbeat", "Ping/Pong 往返校验失败"
 
@@ -129,6 +137,8 @@ def compile_worker_binary(
     *,
     with_upstream: bool,
     upstream_src: Path | None,
+    gpu_backend: str | None,
+    sdk_version: str,
 ) -> Path:
     """优先使用 CMake+Ninja 构建；在无 CMake 的独立本地环境下支持 g++/clang++ 直接编译。"""
     worker_dir = root / "workers" / f"{worker_kind}-worker"
@@ -156,11 +166,10 @@ def compile_worker_binary(
         if shutil.which("ninja") and (target != "win-x64" or shutil.which("cl")):
             cmake_args.extend(["-G", "Ninja"])
         if with_upstream and upstream_src is not None:
-            vulkan = bool(shutil.which("glslc") or os.environ.get("VULKAN_SDK")) and target != "macos-arm64"
             cmake_args.extend(
                 [
-                    f"-DGGML_VULKAN={'ON' if vulkan else 'OFF'}",
-                    f"-DGGML_METAL={'ON' if target == 'macos-arm64' else 'OFF'}",
+                    f"-DGGML_VULKAN={'ON' if gpu_backend == 'vulkan' else 'OFF'}",
+                    f"-DGGML_METAL={'ON' if gpu_backend == 'metal' else 'OFF'}",
                 ]
             )
             if target == "win-x64":
@@ -203,6 +212,7 @@ def compile_worker_binary(
             "-Wextra",
             "-Werror",
             f"-I{(root / 'workers' / 'common').as_posix()}",
+            f'-DAOIDOS_SDK_VERSION="{sdk_version}"',
             str(worker_dir / "src" / "main.cpp"),
             "-o",
             str(out_bin),
@@ -234,10 +244,24 @@ def main() -> int:
     parser.add_argument("--target", required=True, choices=SUPPORTED_TARGETS, help="目标平台")
     parser.add_argument("--worker", default="all", choices=("asr", "llm", "all"), help="要构建的 Worker")
     parser.add_argument("--with-upstream", action="store_true", help="克隆并链接上游 whisper.cpp / llama.cpp")
+    parser.add_argument(
+        "--require-gpu-backend",
+        choices=("vulkan", "metal"),
+        help="要求将指定 GPU 后端编译并包含在 Worker 产物包中",
+    )
     parser.add_argument("--dry-run", action="store_true", help="仅打印构建计划，不执行编译")
     args = parser.parse_args()
 
+    if args.require_gpu_backend is not None and not args.with_upstream:
+        parser.error("--require-gpu-backend 需要同时指定 --with-upstream")
+    try:
+        gpu_backend = select_gpu_backend(args.target, args.require_gpu_backend) if args.with_upstream else None
+    except (RuntimeError, ValueError) as error:
+        parser.error(str(error))
+
     manifest = load_upstream_manifest(root)
+    sdk_version = manifest["sdk_version"]
+    abi_major = manifest["abi_major"]
     components = manifest["components"]
     workers = ["asr", "llm"] if args.worker == "all" else [args.worker]
 
@@ -245,7 +269,8 @@ def main() -> int:
         upstream_key = "whisper.cpp" if kind == "asr" else "llama.cpp"
         print(
             f"[aoidos-sdk] worker=aoidos-{kind}-worker target={args.target} "
-            f"with_upstream={args.with_upstream} pinned_{upstream_key}={components[upstream_key]['ref']}"
+            f"with_upstream={args.with_upstream} gpu_backend={gpu_backend or 'CPU-only'} "
+            f"pinned_{upstream_key}={components[upstream_key]['ref']}"
         )
 
     if args.dry_run:
@@ -269,13 +294,17 @@ def main() -> int:
             stage_dir,
             with_upstream=args.with_upstream,
             upstream_src=upstream_src,
+            gpu_backend=gpu_backend,
+            sdk_version=sdk_version,
         )
+        if gpu_backend is not None:
+            verify_gpu_backend_artifact(stage_dir, args.target, gpu_backend)
         lib_dir = stage_dir / ("bin" if args.target == "win-x64" else "lib")
         make_libs_relocatable(lib_dir, args.target, root / "build")
         if args.target != "win-x64":
             make_libs_relocatable(stage_dir / "bin", args.target, root / "build", worker_modules=True)
             verify_dynamic_libs(stage_dir / "bin", args.target, root / "build")
-        smoke_test_worker(binary_path, kind)
+        smoke_test_worker(binary_path, kind, sdk_version, abi_major)
         verify_dynamic_libs(lib_dir, args.target, root / "build")
 
         license_sources = {upstream_key: upstream_src} if upstream_src is not None else {}

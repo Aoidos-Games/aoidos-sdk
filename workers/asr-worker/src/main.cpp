@@ -33,7 +33,7 @@
 namespace {
 
 constexpr std::string_view kWorkerName = "aoidos-asr-worker";
-constexpr std::string_view kWorkerVersion = "0.1.1";
+constexpr std::string_view kWorkerVersion = AOIDOS_SDK_VERSION;
 constexpr std::size_t kPcmBytesPerSample = sizeof(float);
 constexpr int kSampleRate = 16000;
 static_assert(sizeof(float) == sizeof(std::uint32_t));

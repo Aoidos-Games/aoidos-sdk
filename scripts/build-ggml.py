@@ -7,7 +7,7 @@
 说明：
   - 始终开启 GGML_BACKEND_DL=ON 与 GGML_CPU_ALL_VARIANTS=ON，动态加载后端插件避免破损驱动启动期崩溃。
   - Linux/Windows 默认启用 Vulkan（GGML_VULKAN=ON），macOS arm64 默认启用 Metal（GGML_METAL=ON）。
-  - 传入 --cuda 时仅提取 CUDA 后端插件至独立产物包 aoidos-sdk-ggml-cuda-<target>（不支持 macos-arm64）。
+  - 传入 --cuda 时仅提取 CUDA 后端插件至独立产物包 aoidos-sdk-ggml-cuda-<target>（仅支持 linux-x64）。
 """
 
 from __future__ import annotations
@@ -22,17 +22,27 @@ from _sdk_common import (
     copy_third_party_licenses,
     cpu_count,
     ensure_source_checkout,
+    linux_cuda_runtime_dependencies,
     load_upstream_manifest,
     make_libs_relocatable,
     package_directory,
     repo_root,
     run_cmd,
     run_compliance_gate,
+    select_gpu_backend,
     verify_dynamic_libs,
+    verify_gpu_backend_artifact,
+    write_cuda_runtime_note,
 )
 
 
-def build_ggml_cmake_flags(target: str, prefix_dir: Path, *, cuda: bool) -> list[str]:
+def build_ggml_cmake_flags(
+    target: str,
+    prefix_dir: Path,
+    *,
+    cuda: bool,
+    require_gpu_backend: str | None = None,
+) -> list[str]:
     """生成开启 GGML_BACKEND_DL 的 CMake 配置参数。"""
     flags = [
         "-DCMAKE_BUILD_TYPE=Release",
@@ -56,8 +66,10 @@ def build_ggml_cmake_flags(target: str, prefix_dir: Path, *, cuda: bool) -> list
     ]
 
     if cuda:
-        if target == "macos-arm64":
-            raise ValueError("macos-arm64 不支持 CUDA 后端构建")
+        if require_gpu_backend is not None:
+            raise ValueError("--cuda 与 --require-gpu-backend 不能同时使用")
+        if target != "linux-x64":
+            raise ValueError("CUDA 后端构建仅支持 linux-x64")
         flags.extend(
             [
                 "-DGGML_CUDA=ON",
@@ -66,16 +78,18 @@ def build_ggml_cmake_flags(target: str, prefix_dir: Path, *, cuda: bool) -> list
             ]
         )
     elif target == "macos-arm64":
+        backend = select_gpu_backend(target, require_gpu_backend)
         flags.extend(
             [
-                "-DGGML_METAL=ON",
+                f"-DGGML_METAL={'ON' if backend == 'metal' else 'OFF'}",
                 "-DGGML_VULKAN=OFF",
                 "-DGGML_CUDA=OFF",
                 "-DCMAKE_INSTALL_RPATH=@loader_path",
             ]
         )
     else:
-        enable_vulkan = target == "linux-x64" or bool(os.environ.get("VULKAN_SDK"))
+        backend = select_gpu_backend(target, require_gpu_backend)
+        enable_vulkan = backend == "vulkan" or target == "linux-x64"
         flags.extend(
             [
                 f"-DGGML_VULKAN={'ON' if enable_vulkan else 'OFF'}",
@@ -144,7 +158,12 @@ def main() -> int:
     parser.add_argument(
         "--cuda",
         action="store_true",
-        help="构建独立可选的 CUDA 后端插件包 aoidos-sdk-ggml-cuda-<target>",
+        help="在 linux-x64 构建独立可选的 CUDA 后端插件包",
+    )
+    parser.add_argument(
+        "--require-gpu-backend",
+        choices=("vulkan", "metal"),
+        help="要求将指定 GPU 后端编译并包含在产物包中",
     )
     parser.add_argument(
         "--dry-run",
@@ -152,6 +171,8 @@ def main() -> int:
         help="仅打印锁定版本与 CMake 配置参数，不执行下载与编译",
     )
     args = parser.parse_args()
+    if args.cuda and args.target != "linux-x64":
+        parser.error("--cuda 仅支持 linux-x64")
 
     manifest = load_upstream_manifest(root)
     llama_info = manifest["components"]["llama.cpp"]
@@ -163,7 +184,12 @@ def main() -> int:
     cache_dir = root / ".cache"
     dist_dir = root / "dist"
 
-    cmake_flags = build_ggml_cmake_flags(args.target, prefix_dir, cuda=args.cuda)
+    cmake_flags = build_ggml_cmake_flags(
+        args.target,
+        prefix_dir,
+        cuda=args.cuda,
+        require_gpu_backend=args.require_gpu_backend,
+    )
     print(f"[aoidos-sdk] package={package_name} target={args.target}")
     print(f"[aoidos-sdk] pinned ref: llama.cpp(ggml)={llama_info['ref']}")
     print("[aoidos-sdk] cmake flags:")
@@ -209,6 +235,14 @@ def main() -> int:
     run_cmd(["cmake", "--install", str(cmake_build_dir), "--config", "Release"], env=ggml_env)
 
     stage_ggml_artifacts(prefix_dir, stage_dir, cuda=args.cuda)
+    if args.require_gpu_backend is not None:
+        verify_gpu_backend_artifact(stage_dir, args.target, args.require_gpu_backend)
+    if args.cuda:
+        plugins = sorted(stage_dir.rglob("*ggml-cuda*.so*"))
+        if not plugins:
+            raise RuntimeError(f"CUDA 构建产物中未找到 ggml-cuda 插件: {stage_dir}")
+        dependencies = linux_cuda_runtime_dependencies(plugins[0])
+        write_cuda_runtime_note(stage_dir, dependencies)
     make_libs_relocatable(stage_dir / "lib", args.target, build_root)
     verify_dynamic_libs(stage_dir / "lib", args.target, build_root)
     copy_third_party_licenses(stage_dir, {"llama.cpp": llama_src}, root)

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
-project(aoidos_llm_worker VERSION 0.1.0 LANGUAGES CXX)
+include("../common/sdk-version.cmake")
+project(aoidos_llm_worker VERSION "${AOIDOS_SDK_VERSION}" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,6 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(AOIDOS_ENABLE_LLAMA "启用 llama.cpp 推理引擎链接（需提供 LLAMA_SRC_DIR）" OFF)
 
 add_executable(aoidos-llm-worker src/main.cpp)
+target_compile_definitions(aoidos-llm-worker PRIVATE AOIDOS_SDK_VERSION="${AOIDOS_SDK_VERSION}")
 target_include_directories(aoidos-llm-worker PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../common")
 target_compile_options(aoidos-llm-worker PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import os
 import shutil
 import subprocess
@@ -239,6 +240,32 @@ def build_media_bridge(
     print("[aoidos-sdk] 完成构建并安装 aoidos_ffmpeg_bridge (C99 ABI v1)")
 
 
+def verify_windows_media_runtime(prefix_dir: Path) -> None:
+    """从分发目录加载 Windows 媒体 DLL 并检查桥接 ABI 的 LGPL 自检。"""
+    if sys.platform != "win32":
+        raise RuntimeError("Windows DLL 检查必须在 Windows 构建机上运行")
+
+    runtime_dir = prefix_dir / "bin"
+    with os.add_dll_directory(runtime_dir):
+        bridge = ctypes.CDLL(str(runtime_dir / "aoidos_ffmpeg_bridge.dll"))
+        verify_lgpl = bridge.aoidos_ffmpeg_verify_lgpl
+        verify_lgpl.argtypes = []
+        verify_lgpl.restype = ctypes.c_int32
+        if verify_lgpl() != 0:
+            raise RuntimeError("Windows FFmpeg 桥接运行时 LGPL 自检失败")
+
+        ass_libraries = sorted(runtime_dir.glob("ass-*.dll"))
+        if len(ass_libraries) != 1:
+            raise RuntimeError(f"预期恰好一个 libass 运行时 DLL，实际找到 {ass_libraries}")
+        ass = ctypes.CDLL(str(ass_libraries[0]))
+        library_version = ass.ass_library_version
+        library_version.argtypes = []
+        library_version.restype = ctypes.c_int
+        if library_version() <= 0:
+            raise RuntimeError("Windows libass 运行时版本不合法")
+        print("[aoidos-sdk] Windows 媒体 DLL 加载与 LGPL 运行时校验通过")
+
+
 def verify_ffmpeg_lgpl_metadata(prefix_dir: Path) -> None:
     """核对安装后的 FFmpeg 头文件/配置元数据不含 GPL 或 nonfree 标记。"""
     avconfig = prefix_dir / "include" / "libavutil" / "avconfig.h"
@@ -254,9 +281,13 @@ def verify_ffmpeg_lgpl_metadata(prefix_dir: Path) -> None:
         if bad in pc_text:
             raise RuntimeError(f"libavcodec.pc 检测到禁止的非 LGPL 依赖: {bad}")
 
-    # 验证运行时 avutil_license() / avcodec_configuration()（在具备 cc 的平台上执行最小 C 冒烟程序）
+    if sys.platform == "win32":
+        verify_windows_media_runtime(prefix_dir)
+        return
+
+    # 使用最小 C 程序验证 avutil_license() / avcodec_configuration()。
     cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
-    if cc and sys.platform != "win32":
+    if cc:
         probe_c = prefix_dir.parent / "lgpl_probe.c"
         probe_bin = prefix_dir.parent / "lgpl_probe"
         probe_c.write_text(
@@ -370,7 +401,15 @@ def main() -> int:
         ["-Dcpp_std=c++14", "-Dtests=disabled", "-Ddocs=disabled", "-Dbenchmark=disabled", "-Dutilities=disabled"],
     )
 
-    libass_opts = ["-Dtest=false", "-Dprofile=false", "-Dlibunibreak=disabled"]
+    # libass 0.17.5 的测试和开发工具使用 Meson feature 选项。
+    libass_opts = [
+        "-Dtest=disabled",
+        "-Dcompare=disabled",
+        "-Dprofile=disabled",
+        "-Dfuzz=disabled",
+        "-Dcheckasm=disabled",
+        "-Dlibunibreak=disabled",
+    ]
     if args.target == "macos-arm64":
         libass_opts.extend(["-Dfontconfig=disabled", "-Dcoretext=enabled"])
     elif args.target == "win-x64":

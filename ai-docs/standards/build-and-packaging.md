@@ -20,8 +20,14 @@
 - 所有产物在打包完成后须执行最小冒烟检查：媒体包验证 `libavformat`/`libavcodec`/`libass` 符号与配置字符串；`aoidos-asr-worker` 与 `aoidos-llm-worker` 验证 `--version` 与无 GPU 环境下的 `ggml-cpu` 回退启动。
 
 
+## GPU 工具链
+
+Windows 和 Linux 的标准归档需包含 Vulkan 插件，macOS arm64 的标准归档需包含 Metal 插件。三个包分别验收独立 `ggml` 后端、ASR Worker 和 LLM Worker。验证有无 GPU 插件与验证实机推理分开记录。
+
+Windows PR 和发布构建使用同一 LunarG Vulkan SDK 1.4.363.1 安装步骤，并在启用环境前检查固定 SHA-256。Windows 媒体构建使用 `clang-cl`，GGML 和 Worker 使用 Runner 已安装的 x64 MSVC。Linux 媒体构建使用 Clang，Worker 使用 GCC 和独立的 ccache。macOS Worker 使用 Xcode 工具链。Linux 的可选 CUDA 构建使用 CUDA Toolkit 12.9.1。[LunarG Windows SDK](https://vulkan.lunarg.com/sdk/home/) · [NVIDIA CUDA 12.9.1](https://developer.nvidia.com/cuda-12-9-1-download-archive)
+
 ### Linux Vulkan 头文件与已有标签复建
 
-Ubuntu 24.04 自带的 Vulkan 1.3.275 声明低于 FFmpeg 7.1.1 要求的 1.3.277。发布工作流校验 Khronos Vulkan-Headers `v1.3.290` 的提交 `b379292b2ab6df5771ba9870d53cf8b2c9295daf`，并将其头文件目录加入编译器的搜索路径。运行时继续使用系统 Vulkan loader。[FFmpeg 7.1.1 配置探测](https://github.com/FFmpeg/FFmpeg/blob/n7.1.1/configure#L7040)
+Ubuntu 24.04 自带的 Vulkan 1.3.275 声明低于 FFmpeg 7.1.5 要求的 1.3.277。发布工作流校验 Khronos Vulkan-Headers `v1.3.290` 的提交 `b379292b2ab6df5771ba9870d53cf8b2c9295daf`，并将其头文件目录加入编译器的搜索路径。运行时继续使用系统 Vulkan loader。[FFmpeg 7.1.5 配置探测](https://github.com/FFmpeg/FFmpeg/blob/n7.1.5/configure)
 
-已推送标签的归档构建失败时，从修复后的工作流触发手动构建，设置 `source_tag` 为原 SDK 标签并关闭 `dry_run`。三平台产物从该标签重新编译，成功后获取 `sdk-release-dist` 中的归档与校验清单。发布使用已有标签。
+已推送标签的归档构建失败时，从修复后的工作流触发手动构建，设置 `source_tag` 为原 SDK 标签并关闭 `dry_run`。三平台产物从该标签重新编译，成功后获取 `sdk-release-dist` 中的归档与校验清单。发布使用已有标签。`include_cuda` 为 Linux 添加 CUDA 插件归档。

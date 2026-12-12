@@ -23,6 +23,14 @@ on:
         description: "仅运行三平台配置与合规自检，不发布 GitHub Release"
         type: boolean
         default: true
+      include_cuda:
+        description: "额外构建 Linux NVIDIA CUDA 插件包"
+        type: boolean
+        default: false
+      publish_release:
+        description: "完成全平台正式构建后，在 main 发布 GitHub Release"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -74,7 +82,8 @@ jobs:
       fail-fast: false
       matrix:
         target: ${{ fromJSON(inputs.platform != '' && inputs.platform != 'all' && format('["{0}"]', inputs.platform) || '["linux-x64", "win-x64", "macos-arm64"]') }}
-    runs-on: ${{ matrix.target == 'linux-x64' && 'ubuntu-24.04' || matrix.target == 'win-x64' && 'windows-latest' || 'macos-26' }}
+    runs-on: ${{ matrix.target == 'linux-x64' && 'ubuntu-24.04' || matrix.target == 'win-x64' && 'windows-2025' || 'macos-26' }}
+    timeout-minutes: 180
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -93,9 +102,19 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld meson ninja-build nasm pkg-config patchelf libfontconfig1-dev libva-dev libvulkan-dev glslc spirv-headers
+          sudo apt-get install -y clang lld meson ninja-build nasm pkg-config patchelf libfontconfig1-dev libva-dev libvulkan-dev glslc spirv-headers ccache
+          ccache --set-config=max_size=1500M
           echo "CC=clang" >> "$GITHUB_ENV"
           echo "CXX=clang++" >> "$GITHUB_ENV"
+
+      - name: Restore Linux Worker compiler cache
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ccache
+          key: ${{ runner.os }}-${{ runner.arch }}-ubuntu24-gcc-workers-${{ hashFiles('manifests/upstream.json', 'scripts/build-workers.py', 'scripts/_sdk_common.py', 'workers/**/CMakeLists.txt', 'workers/common/*.cmake') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-ubuntu24-gcc-workers-
 
       - name: Install Vulkan headers for FFmpeg (Linux)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
@@ -112,7 +131,23 @@ jobs:
       - name: Set up MSVC environment (Windows)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
         uses: ilammy/msvc-dev-cmd@v1
-
+        with:
+          arch: x64
+      - name: Verify selected MSVC toolchain (Windows)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:VCToolsVersion) {
+            throw 'MSVC setup did not export VCToolsVersion.'
+          }
+          if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
+            throw "MSVC target architecture is '$env:VSCMD_ARG_TGT_ARCH', expected x64."
+          }
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          Write-Host "Selected MSVC toolset: $env:VCToolsVersion"
+          Write-Host "Selected MSVC compiler: $($compiler.Source)"
+          Write-Host "MSVC target architecture: $env:VSCMD_ARG_TGT_ARCH"
       - name: Install native build tools (Windows)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
         run: |
@@ -133,12 +168,16 @@ jobs:
           "CXX=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CL=/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Set up Vulkan backend for Windows GPU builds
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' && !startsWith(inputs.source_tag, 'v0.1.0') && !startsWith(inputs.source_tag, 'v0.1.1') }}
+        uses: ./.github/actions/setup-windows-vulkan
+
       - name: Dry-run build configurations
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           uv run python scripts/build-media.py --target "${{ matrix.target }}" --dry-run
           uv run python scripts/build-ggml.py --target "${{ matrix.target }}" --dry-run
-          uv run python scripts/build-workers.py --target "${{ matrix.target }}" --dry-run
+          uv run python scripts/build-workers.py --target "${{ matrix.target }}" --dry-run --with-upstream
 
       - name: Build media (LGPL FFmpeg + libass + bridge)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
@@ -146,11 +185,24 @@ jobs:
 
       - name: Build ggml dynamic backends
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
-        run: uv run python scripts/build-ggml.py --target "${{ matrix.target }}"
+        run: uv run python scripts/build-ggml.py --target "${{ matrix.target }}" ${{ (startsWith(inputs.source_tag, 'v0.1.0') || startsWith(inputs.source_tag, 'v0.1.1')) && ' ' || format('--require-gpu-backend {0}', matrix.target == 'macos-arm64' && 'metal' || 'vulkan') }}
 
       - name: Build AI workers (Linux and macOS)
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target != 'win-x64' }}
-        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all --with-upstream
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
+        env:
+          CC: gcc
+          CXX: g++
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: uv run python scripts/build-workers.py --target linux-x64 --worker all --with-upstream ${{ (startsWith(inputs.source_tag, 'v0.1.0') || startsWith(inputs.source_tag, 'v0.1.1')) && ' ' || '--require-gpu-backend vulkan' }}
+
+      - name: Show Linux Worker compiler cache statistics
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
+        run: ccache --show-stats
+
+      - name: Build AI workers with Metal (macOS)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'macos-arm64' }}
+        run: uv run python scripts/build-workers.py --target macos-arm64 --worker all --with-upstream ${{ (startsWith(inputs.source_tag, 'v0.1.0') || startsWith(inputs.source_tag, 'v0.1.1')) && ' ' || '--require-gpu-backend metal' }}
 
       - name: Build AI workers with MSVC and no compiler cache (Windows)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
@@ -160,21 +212,23 @@ jobs:
           CL: ""
           CMAKE_C_COMPILER_LAUNCHER: "cmake;-E;env"
           CMAKE_CXX_COMPILER_LAUNCHER: "cmake;-E;env"
-        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all --with-upstream
+        run: uv run python scripts/build-workers.py --target "${{ matrix.target }}" --worker all --with-upstream ${{ (startsWith(inputs.source_tag, 'v0.1.0') || startsWith(inputs.source_tag, 'v0.1.1')) && ' ' || '--require-gpu-backend vulkan' }}
 
       - name: Set up optional CUDA build toolchain
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'linux-x64' }}
         uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
         with:
-          cuda: "12.8.1"
+          cuda: "12.9.1"
           method: network
-          sub-packages: '["nvcc", "cudart-dev", "cccl"]'
+          sub-packages: '["nvcc", "cudart-dev", "cccl", "nvml-dev"]'
           non-cuda-sub-packages: '["libcublas-dev"]'
           log-file-suffix: "${{ matrix.target }}"
 
       - name: Build optional CUDA backend package
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'linux-x64' }}
-        run: CC=gcc CXX=g++ uv run python scripts/build-ggml.py --target "${{ matrix.target }}" --cuda
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'linux-x64' }}
+        run: |
+          test -r "$CUDA_PATH/include/nvml.h"
+          CC=gcc CXX=g++ uv run python scripts/build-ggml.py --target linux-x64 --cuda
 
       - name: Upload dist archives
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
@@ -182,6 +236,7 @@ jobs:
         with:
           name: sdk-dist-${{ matrix.target }}
           path: dist/*
+          if-no-files-found: error
 
   publish-manifest:
     name: Assemble manifest.json & SHA256SUMS
@@ -212,7 +267,19 @@ jobs:
           merge-multiple: true
 
       - name: Generate manifest.json and SHA256SUMS
-        run: uv run python scripts/generate-manifest.py --dist-dir dist
+        env:
+          SDK_RELEASE_PLATFORM: ${{ inputs.platform }}
+          SDK_SOURCE_TAG: ${{ inputs.source_tag }}
+          SDK_INCLUDE_CUDA: ${{ inputs.include_cuda }}
+        run: |
+          args=()
+          if [[ "${GITHUB_EVENT_NAME}" == "push" || ( "${SDK_RELEASE_PLATFORM:-all}" == "all" && ! "${SDK_SOURCE_TAG}" == v0.1.0* && ! "${SDK_SOURCE_TAG}" == v0.1.1* ) ]]; then
+            args+=(--complete-release)
+            if [[ "${SDK_INCLUDE_CUDA}" == "true" ]]; then
+              args+=(--require-cuda)
+            fi
+          fi
+          uv run python scripts/generate-manifest.py --dist-dir dist "${args[@]}"
 
       - name: Include license summary
         run: cp THIRD_PARTY_LICENSES/README.md dist/THIRD_PARTY_LICENSES.md
@@ -223,12 +290,58 @@ jobs:
         with:
           name: sdk-release-dist
           path: dist/*
+          if-no-files-found: error
 
       - name: Publish GitHub Release on tag push
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          tagged_commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}" --jq .sha)"
+          if [[ "$tagged_commit" != "$(git rev-parse HEAD)" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} no longer points to the built commit."
+            exit 1
+          fi
           gh release create "${GITHUB_REF_NAME}" dist/* \
+            --verify-tag \
             --title "aoidos-sdk ${GITHUB_REF_NAME}" \
             --generate-notes
+
+      - name: Publish manually approved release from main
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/main' && inputs.platform == 'all' && !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_SOURCE_TAG: ${{ inputs.source_tag }}
+        run: |
+          version="$(python -c 'import json; print(json.load(open("manifests/upstream.json", encoding="utf-8"))["sdk_version"])')"
+          if [[ -z "$version" ]]; then
+            echo "SDK version is empty; refusing to publish."
+            exit 1
+          fi
+          tag="v${version}"
+          if [[ -n "$SDK_SOURCE_TAG" && "$SDK_SOURCE_TAG" != "$tag" ]]; then
+            echo "Source tag $SDK_SOURCE_TAG does not match manifest tag $tag."
+            exit 1
+          fi
+          if [[ -n "$SDK_SOURCE_TAG" ]]; then
+            source_sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SDK_SOURCE_TAG}" --jq .sha)"
+            checkout_sha="$(git rev-parse HEAD)"
+            if [[ "$source_sha" != "$checkout_sha" ]]; then
+              echo "Source tag $SDK_SOURCE_TAG moved or does not resolve to the checked out commit."
+              exit 1
+            fi
+            gh release create "$tag" dist/* \
+              --verify-tag \
+              --title "aoidos-sdk $tag" \
+              --generate-notes
+          else
+            existing_tag="$(git ls-remote --refs origin "refs/tags/${tag}")"
+            if [[ -n "$existing_tag" ]]; then
+              echo "Tag $tag already exists; pass it as source_tag to publish its checked out commit."
+              exit 1
+            fi
+            gh release create "$tag" dist/* \
+              --target "$GITHUB_SHA" \
+              --title "aoidos-sdk $tag" \
+              --generate-notes
+          fi
