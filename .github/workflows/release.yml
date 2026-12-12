@@ -171,6 +171,11 @@ jobs:
           Write-Host "Verified CUDA host compiler toolset: $env:VCToolsVersion"
           Write-Host "Verified CUDA host compiler: $compilerPath"
 
+      - name: Set up optional Windows CUDA build toolchain
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' }}
+        id: windows-cuda
+        uses: ./.github/actions/setup-windows-cuda
+
       - name: Install native build tools (Windows)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
         run: |
@@ -253,27 +258,18 @@ jobs:
           test -r "$CUDA_PATH/include/nvml.h"
           CC=gcc CXX=g++ uv run python scripts/build-ggml.py --target linux-x64 --cuda
 
-      - name: Set up optional Windows CUDA build toolchain
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' }}
-        uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
-        with:
-          cuda: "12.9.1"
-          method: network
-          sub-packages: '["nvcc", "cudart", "cudart_dev", "cublas", "cublas_dev", "nvml_dev"]'
-          log-file-suffix: win-x64
-
       - name: Build optional Windows CUDA backend package
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' }}
         env:
           CC: cl
           CXX: cl
           CL: ""
+          CUDA_PATH: ${{ steps.windows-cuda.outputs.toolkit-root }}
+          CUDAToolkit_ROOT: ${{ steps.windows-cuda.outputs.toolkit-root }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not (Test-Path -LiteralPath (Join-Path $env:CUDA_PATH 'include\nvml.h') -PathType Leaf)) {
-            throw "CUDA toolkit is missing nvml.h under $env:CUDA_PATH"
-          }
+          $env:PATH = "$(Join-Path $env:CUDA_PATH 'bin');$env:PATH"
           uv run python scripts/build-ggml.py --target win-x64 --cuda
 
       - name: Upload dist archives

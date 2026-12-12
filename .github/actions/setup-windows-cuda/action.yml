@@ -1,0 +1,65 @@
+name: Set up verified NVIDIA CUDA Toolkit
+description: Assembles the Windows x64 CUDA 12.9.1 build toolchain from verified NVIDIA component archives.
+
+outputs:
+  toolkit-root:
+    description: Path to the extracted CUDA Toolkit.
+    value: ${{ steps.install.outputs.toolkit-root }}
+
+runs:
+  using: composite
+  steps:
+    - id: install
+      name: Download and extract verified CUDA components
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $baseUrl = 'https://developer.download.nvidia.com/compute/cuda/redist'
+        $sdkRoot = Join-Path $env:RUNNER_TEMP 'aoidos-cuda-12.9.1'
+        # 版本和摘要来自 NVIDIA 的 redistrib_12.9.1.json。
+        $packages = [ordered]@{
+          'cuda_nvcc-windows-x86_64-12.9.86-archive.zip' = '227b109663b5e57d2718bcabb24a4ba0d9d4e52d958e327dc476f7c28691be85'
+          'cuda_cudart-windows-x86_64-12.9.79-archive.zip' = '179e9c43b0735ffe67207b3da556eb5a0c50f3047961882b7657d3b822d34ef8'
+          'cuda_cccl-windows-x86_64-12.9.27-archive.zip' = '17aaa7c6b8f94a417d8f3261780b7e34b9cbdfab7513bce86768623b06aa28b5'
+          'cuda_nvml_dev-windows-x86_64-12.9.79-archive.zip' = '1894b70c5487a739c740929263fa3fbca80e53790647abc02b74eac024b97be8'
+          'libcublas-windows-x86_64-12.9.1.4-archive.zip' = 'd534d98b0b453a98914dbf3adf47d7e84b55037abf02f87466439e1dcef581ed'
+        }
+
+        New-Item -ItemType Directory -Path $sdkRoot | Out-Null
+        foreach ($package in $packages.GetEnumerator()) {
+          $fileName = $package.Key
+          $component = $fileName.Split('-')[0]
+          $archive = Join-Path $env:RUNNER_TEMP $fileName
+          curl.exe --fail --location --silent --show-error --retry 3 --connect-timeout 30 --max-time 600 --output $archive "$baseUrl/$component/windows-x86_64/$fileName"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Cannot download CUDA component ${component}: curl exited with $LASTEXITCODE."
+          }
+          $actualSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($actualSha256 -ine $package.Value) {
+            throw "CUDA component ${component} SHA-256 mismatch. Expected $($package.Value), received $actualSha256."
+          }
+          Write-Host "Extracting verified CUDA component $component"
+          tar.exe -xf $archive -C $sdkRoot --strip-components 1 --exclude '*/LICENSE'
+          if ($LASTEXITCODE -ne 0) {
+            throw "Cannot extract CUDA component ${component}: tar exited with $LASTEXITCODE."
+          }
+          Remove-Item -LiteralPath $archive
+        }
+
+        $requiredFiles = @(
+          'bin\nvcc.exe', 'bin\ptxas.exe', 'nvvm\libdevice\libdevice.10.bc',
+          'include\cuda_runtime.h', 'include\crt\host_config.h', 'include\cuda\std\version',
+          'include\cublas_v2.h', 'include\nvml.h',
+          'lib\x64\cuda.lib', 'lib\x64\cudart.lib', 'lib\x64\cublas.lib', 'lib\x64\cublasLt.lib'
+        )
+        foreach ($file in $requiredFiles) {
+          if (-not (Test-Path -LiteralPath (Join-Path $sdkRoot $file) -PathType Leaf)) {
+            throw "CUDA Toolkit is missing required file $file."
+          }
+        }
+        & (Join-Path $sdkRoot 'bin\nvcc.exe') --version
+        if ($LASTEXITCODE -ne 0) {
+          throw "nvcc failed to start with exit code $LASTEXITCODE."
+        }
+
+        "toolkit-root=$sdkRoot" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append

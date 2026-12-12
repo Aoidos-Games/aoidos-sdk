@@ -24,7 +24,7 @@
 
 Windows 和 Linux 的标准归档需包含 Vulkan 插件，macOS arm64 的标准归档需包含 Metal 插件。三个包分别验收独立 `ggml` 后端、ASR Worker 和 LLM Worker。验证有无 GPU 插件与验证实机推理分开记录。
 
-Windows PR 和发布构建使用同一 LunarG Vulkan SDK 1.4.363.1 安装步骤，该步骤在启用 SDK 环境前检查固定 SHA-256。媒体构建使用 `clang-cl`，GGML 和 Worker 使用 MSVC。Windows 标准构建用 Runner 已安装的 x64 MSVC。包含 CUDA 12.9.1 的 Windows 构建要求 Runner 提供 v143 14.44 工具集，并在编译前核对 `cl.exe` 路径。Linux 媒体构建使用 Clang。Linux Worker 使用 GCC 和独立的 ccache，macOS Worker 使用 Xcode 工具链。Windows 和 Linux 的可选 CUDA 构建使用 12.9.1，保留较早一代显卡的 Toolkit 兼容范围。[LunarG Windows SDK](https://vulkan.lunarg.com/sdk/home/) · [NVIDIA Windows CUDA 指南](https://docs.nvidia.com/cuda/cuda-installation-guide-microsoft-windows/index.html)
+Windows PR 和发布构建使用同一 LunarG Vulkan SDK 1.4.363.1 安装步骤，该步骤在启用 SDK 环境前检查固定 SHA-256。媒体构建使用 `clang-cl`，GGML 和 Worker 使用 MSVC。Windows 标准构建用 Runner 已安装的 x64 MSVC。包含 CUDA 12.9.1 的 Windows 构建要求 Runner 提供 v143 14.44 工具集，并在编译前核对 `cl.exe` 路径。CUDA 工具链从 NVIDIA 12.9.1 的 Windows x64 组件 ZIP 组装，逐个校验固定的 SHA-256，仅在 CUDA 插件构建步骤启用。Linux 媒体构建使用 Clang。Linux Worker 使用 GCC 和独立的 ccache，macOS Worker 使用 Xcode 工具链。Windows 和 Linux 的可选 CUDA 构建使用 12.9.1，保留较早一代显卡的 Toolkit 兼容范围。[LunarG Windows SDK](https://vulkan.lunarg.com/sdk/home/) · [NVIDIA Windows CUDA 指南](https://docs.nvidia.com/cuda/archive/12.9.1/cuda-installation-guide-microsoft-windows/index.html) · [NVIDIA CUDA 12.9.1 组件清单](https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.9.1.json)
 
 ### Linux Vulkan 头文件与已有标签复建
 
