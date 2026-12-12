@@ -2,6 +2,7 @@
 // 通过 stdin/stdout 长度前缀二进制帧与主进程通信，stderr 仅输出 JSON Lines 日志。
 
 #include "ipc_framing.hpp"
+#include "utf8_paths.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -20,7 +21,9 @@
 #include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -90,7 +93,7 @@ std::optional<std::filesystem::path> executable_path(std::string_view argv0) {
     }
   }
 #endif
-  const std::filesystem::path input(argv0);
+  const auto input = aoidos::paths::from_utf8(argv0);
   if (input.has_parent_path()) {
     const auto actual = std::filesystem::canonical(input, ec);
     if (!ec) {
@@ -116,8 +119,9 @@ void discover_bundled_vad_model(int argc, char** argv, Options& options) {
   std::error_code ec;
   for (const auto& candidate : candidates) {
     if (std::filesystem::is_regular_file(candidate, ec) && !ec) {
-      options.vad_model_path = candidate.string();
-      aoidos::ipc::log_jsonl(kWorkerName, "info", "vad_model", candidate.string());
+      const auto candidate_utf8 = aoidos::paths::to_utf8(candidate);
+      options.vad_model_path = candidate_utf8;
+      aoidos::ipc::log_jsonl(kWorkerName, "info", "vad_model", candidate_utf8);
       return;
     }
     ec.clear();
@@ -425,7 +429,7 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error) 
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int worker_main(int argc, char** argv) {
   Options options;
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg(argv[i]);
@@ -465,12 +469,27 @@ int main(int argc, char** argv) {
     ggml_log_set(whisper_log_callback, nullptr);
     if (auto path = executable_path(argc > 0 ? argv[0] : "")) {
       const auto bin_dir = path->parent_path();
-      ggml_backend_load_all_from_path(bin_dir.string().c_str());
+      const auto bin_dir_utf8 = aoidos::paths::to_utf8(bin_dir);
+      ggml_backend_load_all_from_path(bin_dir_utf8.c_str());
 #ifndef _WIN32
-      ggml_backend_load_all_from_path((bin_dir.parent_path() / "lib").string().c_str());
+      const auto lib_dir_utf8 = aoidos::paths::to_utf8(bin_dir.parent_path() / "lib");
+      ggml_backend_load_all_from_path(lib_dir_utf8.c_str());
 #endif
     }
   }
 #endif
   return run_ipc_loop(options);
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+  try {
+    return aoidos::paths::run_with_utf8_arguments(argc, argv, worker_main);
+  } catch (const std::exception& error) {
+    aoidos::ipc::log_jsonl(kWorkerName, "error", "arguments", error.what());
+    return 2;
+  }
+}
+#else
+int main(int argc, char** argv) { return worker_main(argc, argv); }
+#endif

@@ -20,6 +20,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -194,6 +195,38 @@ def smoke_test_worker(
 
     if worker_kind == "asr":
         smoke_test_asr_vad_modes(binary_path, with_upstream=with_upstream)
+
+    if sys.platform == "win32" and with_upstream:
+        # 通过 Unicode CRT 命令行参数传入不存在的模型，验证 Worker 收到并保留完整 UTF-8 路径。
+        unicode_model = str(binary_path.parent / "模型路径回归" / "missing-model.gguf")
+        args = [str(binary_path), "--model", unicode_model]
+        if worker_kind == "asr":
+            args.extend(("--cpu",))
+            env = os.environ.copy()
+            env["AOIDOS_ASR_VAD_MODE"] = "off"
+            request = encode_frame(FRAME_AUDIO_PCM_CHUNK, b"\x00\x00\x80\x3f")
+        else:
+            args.extend(("--gpu-layers", "0"))
+            env = os.environ.copy()
+            request = encode_frame(FRAME_TRANSLATE_BATCH, b'{"lines":["hello"]}')
+        proc = subprocess.run(
+            args,
+            input=request + encode_frame(FRAME_SHUTDOWN, b""),
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+        errors = []
+        for kind, payload in decode_frames(proc.stdout):
+            if kind != FRAME_ERROR:
+                continue
+            decoded = payload.decode("utf-8")
+            errors.append(json.loads(decoded)["error"] if worker_kind == "llm" else decoded)
+        if proc.returncode != 0 or not any(unicode_model in error for error in errors):
+            raise RuntimeError(
+                f"{binary_path.name} 未完整保留 Windows Unicode 模型路径: returncode={proc.returncode}, errors={errors}"
+            )
+        print(f"[aoidos-sdk] {binary_path.name} Windows Unicode 模型路径冒烟验证通过。")
 
     print(f"[aoidos-sdk] {binary_path.name} 二进制帧 IPC 与 stderr JSONL 冒烟验证通过。")
 
