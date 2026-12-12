@@ -10,3 +10,5 @@
 - Workflow 默认最小权限，仅发布汇总作业在打标签发布时授予写入 Release 权限。安全问题报告见 [SECURITY.md](../../SECURITY.md)。
 
 Linux Worker 的 PR 和发布构建共用同一 GCC/ccache 命名空间。构建配置变化时先尝试恢复同平台对象缓存，再由 ccache 根据实际输入判定命中。Windows 使用 uv 依赖缓存，Worker 的编译走直接 MSVC 路径。
+
+PR 与发布复用 Ubuntu APT 和 Windows/macOS 媒体工具链。Ubuntu 依赖按媒体和 Worker 清单加载，仅解析发行版签名源。缓存键含清单与实际解析的归档文件名、大小和摘要。发布合并两组依赖，并用同一安装入口。Windows 与 macOS 已满足构建要求的工具可直接使用。

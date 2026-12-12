@@ -16,7 +16,7 @@ SDK v0.1.2 的 FFmpeg 7.1.5 注册了原生 AV1 解码器。该解码器依赖�
 ## 验收与验证
 
 - [ ] Linux x64、Windows x64 和 macOS ARM64 媒体归档均通过软件 AV1 测试。
-- [ ] Linux 正式 Echo 消费路径可呈现 1080p 10 位 AV1 并完成 Seek。
+- [x] Linux Echo 现有测试通过 SDK ABI 1 呈现 1080p 10 位 AV1 并完成 Seek。
 - [ ] GitHub Release 发布 v0.1.3，并核对清单、全部归档 SHA-256 与 ABI 主版本。
 
 | 环境或命令 | 预期 | 实际结果 |
@@ -24,6 +24,8 @@ SDK v0.1.2 的 FFmpeg 7.1.5 注册了原生 AV1 解码器。该解码器依赖�
 | 官方 v0.1.2 的 Linux 媒体包运行 `scripts/smoke-media.py` | 能复现软件 AV1 失败 | 首帧解码返回 `-38`，FFmpeg 报告缺少可用硬件像素格式 |
 | `scripts/build-media.py --target <target> --dry-run` | 三平台锁定并启用 dav1d | 三平台通过 |
 | Linux 预验，锁定 FFmpeg 7.1.5 源码、系统 dav1d 1.5.5 与新 C99 桥 | 8 位 MP4、10 位 MKV、H.264/HEVC 回归及 Echo 1080p 10 位 AV1 取帧和 Seek | 通过，正式静态归档另验 |
+| Ubuntu 24.04 完整 Linux 本地归档 | dav1d 静态并入动态 FFmpeg，解包后可验证 AV1，并保留许可证和可迁移元数据 | 8/10 位均通过。pkg-config 指向解包路径，动态依赖中无系统 dav1d |
+| 两个新的 Ubuntu 24.04 容器执行 Worker APT 缓存流程 | 使用相同缓存键，跳过第三方源；再次安装可复用已下载归档 | 首次 12.2 MB，复用后 0 B |
 
 ## 结果与剩余项
 

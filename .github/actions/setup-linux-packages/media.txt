@@ -1,0 +1,7 @@
+clang
+lld
+meson
+nasm
+pkg-config
+libfontconfig1-dev
+libva-dev

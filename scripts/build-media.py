@@ -227,8 +227,28 @@ def build_ffmpeg(
             filtered = [p for p in raw_paths if "git\\usr\\bin" not in p.lower() and "git/usr/bin" not in p.lower()]
             filtered.append(str(msys_bin))
             ff_env["PATH"] = os.pathsep.join(filtered)
+        # MSYS Bash 只负责 FFmpeg 的 configure，pkg-config 与 MSVC 都使用 Windows 原生路径。
+        pkg_config = shutil.which("pkg-config", path=ff_env["PATH"])
+        if pkg_config is None:
+            raise FileNotFoundError("未找到 Windows 原生 pkg-config")
+        if existing := ff_env.get("MSYS2_ENV_CONV_EXCL"):
+            ff_env["MSYS2_ENV_CONV_EXCL"] = f"{existing};PKG_CONFIG_PATH;PKG_CONFIG_LIBDIR"
+        else:
+            ff_env["MSYS2_ENV_CONV_EXCL"] = "PKG_CONFIG_PATH;PKG_CONFIG_LIBDIR"
+        run_cmd([pkg_config, "--modversion", "dav1d"], env=ff_env)
+        run_cmd([pkg_config, "--static", "--cflags", "--libs", "dav1d"], env=ff_env)
         configure_path = (src_dir / "configure").as_posix()
-        run_cmd([bash, configure_path, *flags], cwd=build_dir, env=ff_env)
+        try:
+            run_cmd(
+                [bash, configure_path, f"--pkg-config={Path(pkg_config).as_posix()}", *flags],
+                cwd=build_dir,
+                env=ff_env,
+            )
+        except subprocess.CalledProcessError:
+            config_log = build_dir / "ffbuild" / "config.log"
+            if config_log.is_file():
+                print("\n".join(config_log.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]))
+            raise
         run_cmd([make, f"-j{cpu_count()}"], cwd=build_dir, env=ff_env)
         run_cmd([make, "install"], cwd=build_dir, env=ff_env)
     else:
@@ -435,7 +455,13 @@ def main() -> int:
     sources = {name: ensure_source_checkout(name, components[name], cache_dir) for name in MEDIA_COMPONENTS}
     env = build_pkg_config_env(prefix_dir)
 
-    # 1. 构建 libass 依赖链（fribidi -> freetype -> harfbuzz -> libass）
+    # 1. 将 dav1d 静态并入动态 libavcodec，开发文件只用于本次构建。
+    dav1d_prefix = build_root / "dav1d-prefix"
+    build_dav1d(sources["dav1d"], build_root / "dav1d-build", dav1d_prefix, args.target, env)
+    ffmpeg_env = build_pkg_config_env(dav1d_prefix, prefix_dir)
+    build_ffmpeg(sources["ffmpeg"], build_root / "ffmpeg-build", prefix_dir, args.target, ffmpeg_env)
+
+    # 2. 构建 libass 依赖链（fribidi -> freetype -> harfbuzz -> libass）
     build_meson_project(
         "fribidi",
         sources["fribidi"],
@@ -479,14 +505,10 @@ def main() -> int:
         libass_opts,
     )
 
-    # 2. 将 dav1d 静态并入动态 libavcodec，开发文件只用于本次构建。
-    dav1d_prefix = build_root / "dav1d-prefix"
-    build_dav1d(sources["dav1d"], build_root / "dav1d-build", dav1d_prefix, args.target, env)
-    ffmpeg_env = build_pkg_config_env(dav1d_prefix, prefix_dir)
-    build_ffmpeg(sources["ffmpeg"], build_root / "ffmpeg-build", prefix_dir, args.target, ffmpeg_env)
+    # 3. 组装 C99 媒体桥。
     build_media_bridge(root, build_root / "bridge-build", prefix_dir, args.target, env)
 
-    # 3. 改写为可重定位动态库，再执行运行时 LGPL 符号与动态库依赖核验
+    # 4. 改写为可重定位动态库，再执行运行时 LGPL 符号与动态库依赖核验
     make_libs_relocatable(prefix_dir / "lib", args.target, build_root)
     make_media_pkg_config_relocatable(prefix_dir)
     verify_ffmpeg_lgpl_metadata(prefix_dir)
@@ -494,7 +516,7 @@ def main() -> int:
     if (prefix_dir / "bin").is_dir():
         verify_dynamic_libs(prefix_dir / "bin", args.target, build_root)
 
-    # 4. 收集许可证并打包
+    # 5. 收集许可证并打包
     copy_third_party_licenses(prefix_dir, sources, root)
     archive = package_directory(prefix_dir, dist_dir, "media", args.target)
     print(f"[aoidos-sdk] 已生成媒体产物包: {archive}")
