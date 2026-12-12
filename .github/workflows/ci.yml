@@ -65,7 +65,6 @@ jobs:
             uv run python scripts/build-workers.py --target "$target" --dry-run --with-upstream
           done
           uv run python scripts/build-ggml.py --target linux-x64 --cuda --dry-run
-          uv run python scripts/build-ggml.py --target win-x64 --cuda --dry-run
 
   workers-smoke:
     name: Workers build & IPC smoke (${{ matrix.target }})

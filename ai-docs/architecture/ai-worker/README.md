@@ -18,7 +18,7 @@ AI 推理 Sidecar 拆分为**两个独立原生可执行文件**，各自携带�
 
 宿主沿用同一套推理协议，ASR 可用 `--cpu` 指定 CPU，LLM 可用 `--gpu-layers 0` 指定 CPU。GPU 模型初始化失败时，Worker 记录 JSONL 诊断并重试 CPU。实际 GPU 可用性受驱动和模型影响。
 
-Windows 和 Linux 可按需构建配套 LLM 的 CUDA 插件。CUDA 依赖 NVIDIA 显卡和配套 CUDA 运行时，插件从 `AOIDOS_GGML_PLUGIN_DIR` 加载。Windows 将对应 Toolkit 的 `bin` 加入启动进程的 `PATH`，Linux 安装匹配的 CUDA Runtime 和 cuBLAS 或将其目录加入动态库搜索路径。GPU 支持、工具链和发布矩阵见[构建与打包规范](../../standards/build-and-packaging.md#gpu-工具链)。
+Linux 可按需构建配套 LLM 的 CUDA 插件。CUDA 依赖 NVIDIA 显卡和配套 CUDA 运行时，插件从 `AOIDOS_GGML_PLUGIN_DIR` 加载。安装匹配的 CUDA Runtime 和 cuBLAS，确保动态加载器可以发现这些库。GPU 支持、工具链和发布矩阵见[构建与打包规范](../../standards/build-and-packaging.md#gpu-工具链)。
 
 ## `stdin` / `stdout` 二进制帧 IPC 协议
 

@@ -7,7 +7,7 @@
 说明：
   - 始终开启 GGML_BACKEND_DL=ON 与 GGML_CPU_ALL_VARIANTS=ON，动态加载后端插件避免破损驱动启动期崩溃。
   - Linux/Windows 默认启用 Vulkan（GGML_VULKAN=ON），macOS arm64 默认启用 Metal（GGML_METAL=ON）。
-  - 传入 --cuda 时仅提取 CUDA 后端插件至独立产物包 aoidos-sdk-ggml-cuda-<target>（不支持 macos-arm64）。
+  - 传入 --cuda 时仅提取 CUDA 后端插件至独立产物包 aoidos-sdk-ggml-cuda-<target>（仅支持 linux-x64）。
 """
 
 from __future__ import annotations
@@ -32,7 +32,6 @@ from _sdk_common import (
     select_gpu_backend,
     verify_dynamic_libs,
     verify_gpu_backend_artifact,
-    verify_windows_cuda_runtime,
     write_cuda_runtime_note,
 )
 
@@ -69,8 +68,8 @@ def build_ggml_cmake_flags(
     if cuda:
         if require_gpu_backend is not None:
             raise ValueError("--cuda 与 --require-gpu-backend 不能同时使用")
-        if target == "macos-arm64":
-            raise ValueError("macos-arm64 不支持 CUDA 后端构建")
+        if target != "linux-x64":
+            raise ValueError("CUDA 后端构建仅支持 linux-x64")
         flags.extend(
             [
                 "-DGGML_CUDA=ON",
@@ -159,7 +158,7 @@ def main() -> int:
     parser.add_argument(
         "--cuda",
         action="store_true",
-        help="构建独立可选的 CUDA 后端插件包 aoidos-sdk-ggml-cuda-<target>",
+        help="在 linux-x64 构建独立可选的 CUDA 后端插件包",
     )
     parser.add_argument(
         "--require-gpu-backend",
@@ -172,6 +171,8 @@ def main() -> int:
         help="仅打印锁定版本与 CMake 配置参数，不执行下载与编译",
     )
     args = parser.parse_args()
+    if args.cuda and args.target != "linux-x64":
+        parser.error("--cuda 仅支持 linux-x64")
 
     manifest = load_upstream_manifest(root)
     llama_info = manifest["components"]["llama.cpp"]
@@ -237,15 +238,11 @@ def main() -> int:
     if args.require_gpu_backend is not None:
         verify_gpu_backend_artifact(stage_dir, args.target, args.require_gpu_backend)
     if args.cuda:
-        plugins = sorted(stage_dir.rglob("*ggml-cuda*.dll" if args.target == "win-x64" else "*ggml-cuda*.so*"))
+        plugins = sorted(stage_dir.rglob("*ggml-cuda*.so*"))
         if not plugins:
             raise RuntimeError(f"CUDA 构建产物中未找到 ggml-cuda 插件: {stage_dir}")
-        dependencies = (
-            verify_windows_cuda_runtime(plugins[0])
-            if args.target == "win-x64"
-            else linux_cuda_runtime_dependencies(plugins[0])
-        )
-        write_cuda_runtime_note(stage_dir, dependencies, args.target)
+        dependencies = linux_cuda_runtime_dependencies(plugins[0])
+        write_cuda_runtime_note(stage_dir, dependencies)
     make_libs_relocatable(stage_dir / "lib", args.target, build_root)
     verify_dynamic_libs(stage_dir / "lib", args.target, build_root)
     copy_third_party_licenses(stage_dir, {"llama.cpp": llama_src}, root)

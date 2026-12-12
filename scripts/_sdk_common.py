@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import re
@@ -15,7 +14,6 @@ import subprocess
 import sys
 import tarfile
 import zipfile
-from contextlib import ExitStack
 from pathlib import Path
 
 SUPPORTED_TARGETS = ("linux-x64", "macos-arm64", "win-x64")
@@ -385,56 +383,18 @@ with ExitStack() as stack:
         raise RuntimeError(f"无法装载 Vulkan 后端插件 {plugin} 或其 DLL 依赖：{error.stderr.strip()}") from error
 
 
-def verify_windows_cuda_runtime(plugin: Path) -> list[str]:
-    """检查 CUDA Toolkit DLL 可用性；驱动 DLL 可在无 GPU Runner 上缺失。"""
-    if os.name != "nt":
-        raise RuntimeError("Windows CUDA 运行时检查只能在 Windows Runner 上执行")
-    dumpbin = shutil.which("dumpbin")
-    if not dumpbin:
-        raise FileNotFoundError("Windows CUDA 包检查需要 Visual Studio Developer Command Prompt 中的 dumpbin")
-    output = subprocess.check_output([dumpbin, "/dependents", str(plugin)], text=True, stderr=subprocess.STDOUT)
-    imports = sorted({line.strip() for line in output.splitlines() if line.strip().lower().endswith(".dll")})
-
-    toolkit_imports = [
-        name
-        for name in imports
-        if re.match(r"^(?:cudart|cublas|nvrtc|nvjitlink|nvfatbin|nvtoolsext)", name, re.IGNORECASE)
-    ]
-    search_dirs = {Path(entry) for entry in os.environ.get("PATH", "").split(os.pathsep) if entry}
-    cuda_path = os.environ.get("CUDA_PATH")
-    if cuda_path:
-        search_dirs.add(Path(cuda_path) / "bin")
-    try:
-        with ExitStack() as stack:
-            for directory in sorted(path.resolve() for path in search_dirs if path.is_dir()):
-                stack.enter_context(os.add_dll_directory(str(directory)))
-            for dependency in toolkit_imports:
-                ctypes.WinDLL(dependency)
-    except OSError as error:
-        raise RuntimeError(
-            f"CUDA 插件需要 Toolkit DLL {dependency}，但无法装载；请将匹配版本 CUDA Toolkit runtime 加入 PATH: {error}"
-        ) from error
-
-    if any(name.lower() == "nvcuda.dll" for name in imports):
-        print("[aoidos-sdk] CUDA 插件的 nvcuda.dll 由运行时 NVIDIA 驱动提供，不打包进 SDK。")
-    if toolkit_imports:
-        print(f"[aoidos-sdk] CUDA Toolkit DLL 运行时依赖（不打包）: {', '.join(toolkit_imports)}")
-    return imports
-
-
-def write_cuda_runtime_note(stage_dir: Path, dependencies: list[str], target: str) -> None:
+def write_cuda_runtime_note(stage_dir: Path, dependencies: list[str]) -> None:
     """在可选 CUDA 插件包中记录由系统提供的运行时依赖。"""
     toolkit = [
         name
         for name in dependencies
         if re.match(r"^(?:lib)?(?:cudart|cublas|nvrtc|nvjitlink|nvfatbin|nvtoolsext)", name, re.IGNORECASE)
     ]
-    driver_name = "nvcuda.dll" if target == "win-x64" else "libcuda.so.1"
     lines = [
         "# CUDA 后端运行时依赖",
         "",
         "此可选归档仅包含与对应 Worker GGML ABI 配套的 `ggml-cuda` 插件，不包含 NVIDIA 驱动或 Toolkit 动态库。",
-        f"运行 CUDA 后端需要兼容的 NVIDIA 驱动，并确保驱动库 `{driver_name}` 可由系统动态加载器找到。",
+        "运行 CUDA 后端需要兼容的 NVIDIA 驱动，并确保驱动库 `libcuda.so.1` 可由系统动态加载器找到。",
         "安装与构建版本匹配的 CUDA Toolkit runtime，将下列库放入系统 DLL 搜索路径或动态库搜索路径：",
         "",
     ]

@@ -24,7 +24,7 @@ on:
         type: boolean
         default: true
       include_cuda:
-        description: "额外构建 Linux 与 Windows NVIDIA CUDA 插件包"
+        description: "额外构建 Linux NVIDIA CUDA 插件包"
         type: boolean
         default: false
       publish_release:
@@ -84,8 +84,6 @@ jobs:
         target: ${{ fromJSON(inputs.platform != '' && inputs.platform != 'all' && format('["{0}"]', inputs.platform) || '["linux-x64", "win-x64", "macos-arm64"]') }}
     runs-on: ${{ matrix.target == 'linux-x64' && 'ubuntu-24.04' || matrix.target == 'win-x64' && 'windows-2025' || 'macos-26' }}
     timeout-minutes: 180
-    env:
-      SDK_WINDOWS_CUDA: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.include_cuda && matrix.target == 'win-x64' && !startsWith(inputs.source_tag, 'v0.1.0') && !startsWith(inputs.source_tag, 'v0.1.1') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -131,16 +129,10 @@ jobs:
         run: brew install meson ninja nasm pkg-config
 
       - name: Set up MSVC environment (Windows)
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' && env.SDK_WINDOWS_CUDA != 'true' }}
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Set up CUDA-compatible MSVC v143 toolset (Windows)
-        if: env.SDK_WINDOWS_CUDA == 'true'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-          toolset: "14.44"
       - name: Verify selected MSVC toolchain (Windows)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
         shell: pwsh
@@ -156,28 +148,6 @@ jobs:
           Write-Host "Selected MSVC toolset: $env:VCToolsVersion"
           Write-Host "Selected MSVC compiler: $($compiler.Source)"
           Write-Host "MSVC target architecture: $env:VSCMD_ARG_TGT_ARCH"
-      - name: Verify CUDA MSVC v143 toolset
-        if: env.SDK_WINDOWS_CUDA == 'true'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $env:VCToolsVersion -or -not $env:VCToolsVersion.StartsWith('14.44.')) {
-            throw "CUDA 12.9 requires the installed v143 14.44 toolset; selected '$env:VCToolsVersion'."
-          }
-          $compiler = Get-Command cl.exe -ErrorAction Stop
-          $toolsetRoot = [System.IO.Path]::GetFullPath($env:VCToolsInstallDir).TrimEnd('\') + '\'
-          $compilerPath = [System.IO.Path]::GetFullPath($compiler.Source)
-          if (-not $compilerPath.StartsWith($toolsetRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw "The active cl.exe '$compilerPath' is outside the selected CUDA host toolset '$toolsetRoot'."
-          }
-          Write-Host "Verified CUDA host compiler toolset: $env:VCToolsVersion"
-          Write-Host "Verified CUDA host compiler: $compilerPath"
-
-      - name: Set up optional Windows CUDA build toolchain
-        if: env.SDK_WINDOWS_CUDA == 'true'
-        id: windows-cuda
-        uses: ./.github/actions/setup-windows-cuda
-
       - name: Install native build tools (Windows)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && matrix.target == 'win-x64' }}
         run: |
@@ -259,20 +229,6 @@ jobs:
         run: |
           test -r "$CUDA_PATH/include/nvml.h"
           CC=gcc CXX=g++ uv run python scripts/build-ggml.py --target linux-x64 --cuda
-
-      - name: Build optional Windows CUDA backend package
-        if: env.SDK_WINDOWS_CUDA == 'true'
-        env:
-          CC: cl
-          CXX: cl
-          CL: ""
-          CUDA_PATH: ${{ steps.windows-cuda.outputs.toolkit-root }}
-          CUDAToolkit_ROOT: ${{ steps.windows-cuda.outputs.toolkit-root }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $env:PATH = "$(Join-Path $env:CUDA_PATH 'bin');$env:PATH"
-          uv run python scripts/build-ggml.py --target win-x64 --cuda
 
       - name: Upload dist archives
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}

@@ -26,4 +26,4 @@
 | 002 | [`ggml` 动态后端与可选 CUDA 插件构建](task/002-ggml-dynamic-backends.md) | `implemented` | 001 | `scripts/build-ggml.py`（`GGML_BACKEND_DL=ON`、CPU/Vulkan/Metal 后端包与独立可选 `--cuda` 插件包） |
 | 003 | [双独立 AI Worker 原型与离线推理 CLI 验证](task/003-ai-worker-sidecar.md) | `implemented` | 002 | `workers/common/ipc_framing.hpp`、`workers/asr-worker/`、`workers/llm-worker/`（C++20 CMake）与 `scripts/build-workers.py`（已完成本机编译与二进制帧 IPC / `stderr` JSONL 冒烟验证） |
 | 004 | [三平台 CI 矩阵与 Release 清单发布流](task/004-release-manifest-and-ci.md) | `implemented` | 001、002、003 | `uv`（Python 3.15 + `ruff` + `ty`）、`.github/workflows/ci.yml` / `release.yml`、`scripts/generate-manifest.py` 与 `THIRD_PARTY_LICENSES/`（待 PR 跑通三平台 CI） |
-| 005 | [可验证的跨平台 GPU 后端与 SDK 0.1.2 发布](task/005-gpu-backends-and-release.md) | `in-progress` | 002、003、004 | Windows/Linux Vulkan、macOS Metal、Windows/Linux 可选 CUDA 及完整发布归档门禁 |
+| 005 | [可验证的跨平台 GPU 后端与 SDK 0.1.2 发布](task/005-gpu-backends-and-release.md) | `in-progress` | 002、003、004 | Windows/Linux Vulkan、macOS Metal、Linux 可选 CUDA 及完整发布归档门禁 |

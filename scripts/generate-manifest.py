@@ -10,6 +10,8 @@ import re
 import tempfile
 from pathlib import Path
 
+CUDA_TARGET = "linux-x64"
+
 ARTIFACT_PATTERN = re.compile(
     r"^aoidos-sdk-(?P<package>media|ggml-cuda|ggml|asr-worker|llm-worker)"
     r"-(?P<target>win-x64|linux-x64|macos-arm64)"
@@ -53,6 +55,9 @@ def build_manifest(upstream_path: Path, dist_dir: Path) -> tuple[dict, list[tupl
         target = match.group("target")
         if package not in allowed_packages or target not in allowed_targets:
             raise ValueError(f"产物 {path.name} 的 package={package} 或 target={target} 未在 upstream.json 中声明")
+
+        if package == "ggml-cuda" and target != CUDA_TARGET:
+            raise ValueError(f"CUDA 归档仅支持 {CUDA_TARGET}: {path.name}")
 
         pair = (package, target)
         if pair in seen:
@@ -106,7 +111,7 @@ def validate_complete_release(manifest: dict, *, require_cuda: bool = False) -> 
     """将部分平台的构建验证与完整发布的归档验收区分开。"""
     expected = expected_release_pairs(manifest["targets"])
     actual = {(item["package"], item["target"]) for item in manifest["artifacts"]}
-    optional = {("ggml-cuda", target) for target in manifest["targets"] if target in {"linux-x64", "win-x64"}}
+    optional = {("ggml-cuda", target) for target in manifest["targets"] if target == CUDA_TARGET}
     if require_cuda:
         expected.update(optional)
     missing = expected - actual
@@ -188,9 +193,18 @@ def run_self_test(upstream_path: Path) -> None:
         else:
             raise AssertionError("已请求 CUDA 的完整发布应拒绝缺少 CUDA 归档")
         (dist_dir / "aoidos-sdk-ggml-cuda-linux-x64.tar.gz").write_bytes(b"optional-cuda-archive")
-        (dist_dir / "aoidos-sdk-ggml-cuda-win-x64.zip").write_bytes(b"optional-cuda-archive")
         complete_with_cuda, _ = build_manifest(upstream_path, dist_dir)
         validate_complete_release(complete_with_cuda, require_cuda=True)
+
+        win_cuda = dist_dir / "aoidos-sdk-ggml-cuda-win-x64.zip"
+        win_cuda.write_bytes(b"unsupported-cuda-archive")
+        try:
+            build_manifest(upstream_path, dist_dir)
+        except ValueError as exc:
+            assert "CUDA 归档仅支持 linux-x64" in str(exc)
+        else:
+            raise AssertionError("未拒绝 Windows CUDA 归档")
+        win_cuda.unlink()
 
         # 同一平台的同一个包不得使用不同后缀重复入册。
         duplicate = dist_dir / "aoidos-sdk-media-linux-x64.tar.xz"
@@ -240,7 +254,7 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, help="输出目录（默认与 --dist-dir 相同）")
     parser.add_argument("--self-test", action="store_true", help="运行内置确定性与校验和自测")
     parser.add_argument("--complete-release", action="store_true", help="校验正式发布包含目标矩阵的全部基础归档")
-    parser.add_argument("--require-cuda", action="store_true", help="完整发布同时要求 Windows 与 Linux CUDA 插件")
+    parser.add_argument("--require-cuda", action="store_true", help="完整发布同时要求 Linux CUDA 插件")
     args = parser.parse_args()
 
     if args.self_test:
