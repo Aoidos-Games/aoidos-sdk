@@ -30,3 +30,5 @@
 | 006 | [三平台 AV1 软件解码与 SDK 0.1.3 发布](task/006-av1-software-decoding.md) | `done` | 001、004、005 | dav1d、C99 桥 AV1、跨平台归档解码冒烟及正式 Release |
 | 007 | [明确 macOS arm64 部署目标与 SDK v0.1.4 发布](task/007-macos-deployment-target.md) | `implemented` | 004、005、006 | 显式 macOS 最低目标及归档门禁，ABI 1 |
 | 008 | [ASR Worker 可选语音活动检测](task/008-asr-vad-mode.md) | `implemented` | 003、006 | 每进程 VAD 设置、握手确认与 SDK v1.0.0 发布验收 |
+| 009 | [媒体定位时间轴与音视频片尾完整性](task/009-media-timeline-and-track-eof.md) | `implemented` | 001、006 | 归一化媒体 PTS 与定位目标，双轨片尾解码 |
+| 010 | [Windows 推理 Worker 支持 Unicode 路径](task/010-windows-worker-unicode-paths.md) | `implemented` | 003、008 | Windows Unicode 模型路径、VAD 权重和动态后端加载 |

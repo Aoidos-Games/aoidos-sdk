@@ -14,69 +14,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct PacketNode {
-    AVPacket *pkt;
-    struct PacketNode *next;
-} PacketNode;
-
-typedef struct PacketQueue {
-    PacketNode *head;
-    PacketNode *tail;
-    size_t len;
-} PacketQueue;
-
-static void pkt_queue_push(PacketQueue *q, AVPacket *src_pkt) {
-    AVPacket *cloned = av_packet_alloc();
-    if (cloned == NULL) {
-        return;
-    }
-    av_packet_move_ref(cloned, src_pkt);
-    PacketNode *node = (PacketNode *)malloc(sizeof(PacketNode));
-    if (node == NULL) {
-        av_packet_free(&cloned);
-        return;
-    }
-    node->pkt = cloned;
-    node->next = NULL;
-    if (q->tail != NULL) {
-        q->tail->next = node;
-    } else {
-        q->head = node;
-    }
-    q->tail = node;
-    q->len += 1;
-}
-
-static int32_t pkt_queue_pop(PacketQueue *q, AVPacket *dst_pkt) {
-    if (q->head == NULL) {
-        return 0;
-    }
-    PacketNode *node = q->head;
-    q->head = node->next;
-    if (q->head == NULL) {
-        q->tail = NULL;
-    }
-    q->len -= 1;
-    av_packet_move_ref(dst_pkt, node->pkt);
-    av_packet_free(&node->pkt);
-    free(node);
-    return 1;
-}
-
-static void pkt_queue_clear(PacketQueue *q) {
-    while (q->head != NULL) {
-        PacketNode *node = q->head;
-        q->head = node->next;
-        av_packet_free(&node->pkt);
-        free(node);
-    }
-    q->tail = NULL;
-    q->len = 0;
-}
-
 struct AoidosDecoder {
     int32_t role;
     AVFormatContext *fmt_ctx;
+    AVFormatContext *audio_fmt_ctx;
+    int64_t timeline_origin_us;
     int32_t video_stream_idx;
     int32_t audio_stream_idx;
     AVCodecContext *video_ctx;
@@ -85,11 +27,11 @@ struct AoidosDecoder {
     SwrContext *swr_ctx;
     AVPacket *pkt;
     AVFrame *frame;
-    PacketQueue video_pkts;
-    PacketQueue audio_pkts;
-    int32_t demux_eof;
     int32_t video_eof;
     int32_t audio_eof;
+    int32_t video_demux_eof;
+    int32_t audio_demux_eof;
+    int32_t seek_failed;
     AoidosMediaInfo info;
 };
 
@@ -107,12 +49,49 @@ static void copy_codec_name(char dst[32], enum AVCodecID codec_id) {
     dst[len] = '\0';
 }
 
-static int64_t rescale_pts_to_us(int64_t pts, AVRational tb) {
+static int64_t saturating_add_i64(int64_t left, int64_t right) {
+    if (right > 0 && left > INT64_MAX - right) {
+        return INT64_MAX;
+    }
+    if (right < 0 && left < INT64_MIN - right) {
+        return INT64_MIN;
+    }
+    return left + right;
+}
+
+static int64_t saturating_sub_i64(int64_t left, int64_t right) {
+    if (right > 0 && left < INT64_MIN + right) {
+        return INT64_MIN;
+    }
+    if (right < 0 && left > INT64_MAX + right) {
+        return INT64_MAX;
+    }
+    return left - right;
+}
+
+static int64_t rescale_pts_to_us(int64_t pts, AVRational tb, int64_t origin_us) {
     if (pts == AV_NOPTS_VALUE) {
         return 0;
     }
     AVRational us_tb = {1, 1000000};
-    return av_rescale_q(pts, tb, us_tb);
+    int64_t pts_us = av_rescale_q(pts, tb, us_tb);
+    if (pts_us == AV_NOPTS_VALUE) {
+        return 0;
+    }
+    return saturating_sub_i64(pts_us, origin_us);
+}
+
+static int32_t open_format_context(const char *path, AVFormatContext **out_ctx) {
+    *out_ctx = NULL;
+    int32_t rc = avformat_open_input(out_ctx, path, NULL, NULL);
+    if (rc < 0) {
+        return rc;
+    }
+    rc = avformat_find_stream_info(*out_ctx, NULL);
+    if (rc < 0) {
+        avformat_close_input(out_ctx);
+    }
+    return rc;
 }
 
 static int32_t open_codec_for_stream(
@@ -186,17 +165,14 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_open(
     dec->info.video_stream_index = -1;
     dec->info.audio_stream_index = -1;
 
-    int32_t rc = avformat_open_input(&dec->fmt_ctx, path, NULL, NULL);
+    int32_t rc = open_format_context(path, &dec->fmt_ctx);
     if (rc < 0) {
         aoidos_decoder_close(dec);
         return rc;
     }
-
-    rc = avformat_find_stream_info(dec->fmt_ctx, NULL);
-    if (rc < 0) {
-        aoidos_decoder_close(dec);
-        return rc;
-    }
+    dec->timeline_origin_us = dec->fmt_ctx->start_time != AV_NOPTS_VALUE
+        ? dec->fmt_ctx->start_time
+        : 0;
 
     if (dec->fmt_ctx->duration != AV_NOPTS_VALUE && dec->fmt_ctx->duration > 0) {
         dec->info.duration_us = dec->fmt_ctx->duration;
@@ -256,6 +232,15 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_open(
             return rc < 0 ? rc : AVERROR(ENOMEM);
         }
         rc = swr_init(dec->swr_ctx);
+        if (rc < 0) {
+            aoidos_decoder_close(dec);
+            return rc;
+        }
+    }
+
+    /* 音视频并行拉取时各自读取独立容器游标，避免较短轨道 EOF 阻塞另一轨道。 */
+    if (role == AOIDOS_DEMUX_ROLE_PLAYBACK && dec->video_ctx != NULL && dec->audio_ctx != NULL) {
+        rc = open_format_context(path, &dec->audio_fmt_ctx);
         if (rc < 0) {
             aoidos_decoder_close(dec);
             return rc;
@@ -332,7 +317,7 @@ static int32_t convert_frame_to_rgba(AoidosDecoder *dec, AVFrame *src, AoidosVid
         ? src->best_effort_timestamp
         : src->pts;
 
-    out_frame->pts_us = rescale_pts_to_us(best_pts, tb);
+    out_frame->pts_us = rescale_pts_to_us(best_pts, tb, dec->timeline_origin_us);
     out_frame->width = w;
     out_frame->height = h;
     out_frame->stride = (uint32_t)stride;
@@ -349,6 +334,9 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_next_video(
         return AVERROR(EINVAL);
     }
     memset(out_frame, 0, sizeof(*out_frame));
+    if (dec->seek_failed) {
+        return AVERROR(EIO);
+    }
 
     if (dec->video_ctx == NULL || dec->video_stream_idx < 0 || dec->video_eof) {
         return 0;
@@ -369,22 +357,15 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_next_video(
             return rc;
         }
 
-        if (pkt_queue_pop(&dec->video_pkts, dec->pkt)) {
-            int32_t send_rc = avcodec_send_packet(dec->video_ctx, dec->pkt);
-            av_packet_unref(dec->pkt);
-            if (send_rc < 0 && send_rc != AVERROR(EAGAIN)) {
-                return send_rc;
-            }
-            continue;
-        }
-        if (dec->demux_eof) {
+        AVFormatContext *fmt_ctx = dec->fmt_ctx;
+        if (dec->video_demux_eof) {
             avcodec_send_packet(dec->video_ctx, NULL);
             continue;
         }
 
-        rc = av_read_frame(dec->fmt_ctx, dec->pkt);
+        rc = av_read_frame(fmt_ctx, dec->pkt);
         if (rc == AVERROR_EOF) {
-            dec->demux_eof = 1;
+            dec->video_demux_eof = 1;
             avcodec_send_packet(dec->video_ctx, NULL);
             continue;
         }
@@ -397,8 +378,6 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_next_video(
             if (send_rc < 0 && send_rc != AVERROR(EAGAIN)) {
                 return send_rc;
             }
-        } else if (dec->audio_ctx != NULL && dec->pkt->stream_index == dec->audio_stream_idx && dec->audio_pkts.len < 512) {
-            pkt_queue_push(&dec->audio_pkts, dec->pkt);
         } else {
             av_packet_unref(dec->pkt);
         }
@@ -413,6 +392,9 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_next_audio(
         return AVERROR(EINVAL);
     }
     memset(out_chunk, 0, sizeof(*out_chunk));
+    if (dec->seek_failed) {
+        return AVERROR(EIO);
+    }
 
     if (dec->audio_ctx == NULL || dec->swr_ctx == NULL || dec->audio_stream_idx < 0 || dec->audio_eof) {
         return 0;
@@ -445,7 +427,10 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_next_audio(
                 (const uint8_t **)dec->frame->extended_data,
                 dec->frame->nb_samples
             );
-            AVRational tb = dec->fmt_ctx->streams[dec->audio_stream_idx]->time_base;
+            AVFormatContext *fmt_ctx = dec->audio_fmt_ctx != NULL
+                ? dec->audio_fmt_ctx
+                : dec->fmt_ctx;
+            AVRational tb = fmt_ctx->streams[dec->audio_stream_idx]->time_base;
             int64_t best_pts = dec->frame->best_effort_timestamp != AV_NOPTS_VALUE
                 ? dec->frame->best_effort_timestamp
                 : dec->frame->pts;
@@ -459,7 +444,7 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_next_audio(
                 continue;
             }
 
-            out_chunk->pts_us = rescale_pts_to_us(best_pts, tb);
+            out_chunk->pts_us = rescale_pts_to_us(best_pts, tb, dec->timeline_origin_us);
             out_chunk->sample_rate = dec->info.audio_sample_rate;
             out_chunk->channels = dec->info.audio_channels;
             out_chunk->samples = buf;
@@ -474,22 +459,17 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_next_audio(
             return rc;
         }
 
-        if (pkt_queue_pop(&dec->audio_pkts, dec->pkt)) {
-            int32_t send_rc = avcodec_send_packet(dec->audio_ctx, dec->pkt);
-            av_packet_unref(dec->pkt);
-            if (send_rc < 0 && send_rc != AVERROR(EAGAIN)) {
-                return send_rc;
-            }
-            continue;
-        }
-        if (dec->demux_eof) {
+        AVFormatContext *fmt_ctx = dec->audio_fmt_ctx != NULL
+            ? dec->audio_fmt_ctx
+            : dec->fmt_ctx;
+        if (dec->audio_demux_eof) {
             avcodec_send_packet(dec->audio_ctx, NULL);
             continue;
         }
 
-        rc = av_read_frame(dec->fmt_ctx, dec->pkt);
+        rc = av_read_frame(fmt_ctx, dec->pkt);
         if (rc == AVERROR_EOF) {
-            dec->demux_eof = 1;
+            dec->audio_demux_eof = 1;
             avcodec_send_packet(dec->audio_ctx, NULL);
             continue;
         }
@@ -502,8 +482,6 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_next_audio(
             if (send_rc < 0 && send_rc != AVERROR(EAGAIN)) {
                 return send_rc;
             }
-        } else if (dec->video_ctx != NULL && dec->pkt->stream_index == dec->video_stream_idx && dec->video_pkts.len < 512) {
-            pkt_queue_push(&dec->video_pkts, dec->pkt);
         } else {
             av_packet_unref(dec->pkt);
         }
@@ -518,21 +496,40 @@ AOIDOS_MEDIA_API int32_t aoidos_decoder_seek(
         return AVERROR(EINVAL);
     }
     int64_t clamped = target_us < 0 ? 0 : target_us;
-    int32_t rc = av_seek_frame(dec->fmt_ctx, -1, clamped, AVSEEK_FLAG_BACKWARD);
+    int64_t absolute_us = saturating_add_i64(clamped, dec->timeline_origin_us);
+    int32_t rc = av_seek_frame(dec->fmt_ctx, -1, absolute_us, AVSEEK_FLAG_BACKWARD);
     if (rc < 0) {
+        dec->seek_failed = 1;
         return rc;
     }
-    pkt_queue_clear(&dec->video_pkts);
-    pkt_queue_clear(&dec->audio_pkts);
+    if (dec->audio_fmt_ctx != NULL) {
+        rc = av_seek_frame(dec->audio_fmt_ctx, -1, absolute_us, AVSEEK_FLAG_BACKWARD);
+        if (rc < 0) {
+            /* 双游标无法回滚时禁止跨时间线读取，直到后续双 Seek 成功恢复同步。 */
+            dec->seek_failed = 1;
+            return rc;
+        }
+    }
+    av_packet_unref(dec->pkt);
     if (dec->video_ctx != NULL) {
         avcodec_flush_buffers(dec->video_ctx);
     }
     if (dec->audio_ctx != NULL) {
         avcodec_flush_buffers(dec->audio_ctx);
     }
-    dec->demux_eof = 0;
+    if (dec->swr_ctx != NULL) {
+        swr_close(dec->swr_ctx);
+        rc = swr_init(dec->swr_ctx);
+        if (rc < 0) {
+            dec->seek_failed = 1;
+            return rc;
+        }
+    }
     dec->video_eof = 0;
     dec->audio_eof = 0;
+    dec->video_demux_eof = 0;
+    dec->audio_demux_eof = 0;
+    dec->seek_failed = 0;
     return 0;
 }
 
@@ -558,8 +555,6 @@ AOIDOS_MEDIA_API void aoidos_decoder_close(AoidosDecoder *dec) {
     if (dec == NULL) {
         return;
     }
-    pkt_queue_clear(&dec->video_pkts);
-    pkt_queue_clear(&dec->audio_pkts);
     if (dec->pkt != NULL) {
         av_packet_free(&dec->pkt);
     }
@@ -580,6 +575,9 @@ AOIDOS_MEDIA_API void aoidos_decoder_close(AoidosDecoder *dec) {
     }
     if (dec->fmt_ctx != NULL) {
         avformat_close_input(&dec->fmt_ctx);
+    }
+    if (dec->audio_fmt_ctx != NULL) {
+        avformat_close_input(&dec->audio_fmt_ctx);
     }
     free(dec);
 }
