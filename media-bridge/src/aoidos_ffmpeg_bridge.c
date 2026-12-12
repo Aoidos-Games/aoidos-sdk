@@ -121,7 +121,11 @@ static int32_t open_codec_for_stream(
     AVCodecContext **out_ctx
 ) {
     AVStream *stream = fmt_ctx->streams[stream_idx];
-    const AVCodec *codec = avcodec_find_decoder(stream->codecpar->codec_id);
+    enum AVCodecID codec_id = stream->codecpar->codec_id;
+    /* 此 ABI 输出 CPU 像素缓冲区。FFmpeg 7.1 的原生 AV1 解码器需要硬件上下文。 */
+    const AVCodec *codec = codec_id == AV_CODEC_ID_AV1
+        ? avcodec_find_decoder_by_name("libdav1d")
+        : avcodec_find_decoder(codec_id);
     if (codec == NULL) {
         return AVERROR_DECODER_NOT_FOUND;
     }

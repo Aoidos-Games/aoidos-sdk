@@ -1,0 +1,28 @@
+name: Set up Ubuntu packages
+description: Installs a locked APT resolution and caches the downloaded Debian archives.
+inputs:
+  profile:
+    description: Select media, workers, or release build dependencies.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Resolve Ubuntu APT package downloads
+      id: plan
+      shell: bash
+      env:
+        SDK_APT_PROFILE: ${{ inputs.profile }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh" plan
+
+    - name: Cache Ubuntu Debian archives
+      if: steps.plan.outputs.version != ''
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/aoidos-sdk-apt/archives/*.deb
+        key: apt-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ steps.plan.outputs.version }}
+
+    - name: Install resolved Ubuntu packages
+      shell: bash
+      env:
+        SDK_APT_PROFILE: ${{ inputs.profile }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh" install

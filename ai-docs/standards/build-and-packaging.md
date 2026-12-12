@@ -2,7 +2,7 @@
 
 ## 上游版本锁定
 
-- 所有上游依赖（FFmpeg、`libass`、HarfBuzz、FreeType、FriBidi、`whisper.cpp`、`llama.cpp`、Silero VAD 及配套 CMake/工具链依赖）必须在 `manifests/upstream.json` 中锁定确切版本标签或完整 commit SHA，以及源码归档 SHA-256（若通过源码包拉取），禁止在 CI 中拉取浮动 `main` 分支。
+- 所有上游依赖（FFmpeg、dav1d、`libass`、HarfBuzz、FreeType、FriBidi、`whisper.cpp`、`llama.cpp`、Silero VAD 及配套 CMake/工具链依赖）必须在 `manifests/upstream.json` 中锁定确切版本标签或完整 commit SHA，以及源码归档 SHA-256（若通过源码包拉取），禁止在 CI 中拉取浮动 `main` 分支。
 - 升级任意上游版本时，须在对应任务或 PR 中记录版本变更、API/ABI 兼容性核对、许可变化与三平台实测结果。
 
 ## 构建脚本与 Python 工具链约定
@@ -17,7 +17,7 @@
 
 - 产物命名严格遵循[模块化产物与目录规划](../architecture/artifacts/README.md)（`aoidos-sdk-media-<target>`、`aoidos-sdk-ggml-<target>`、`aoidos-sdk-ggml-cuda-<target>`、`aoidos-sdk-asr-worker-<target>`、`aoidos-sdk-llm-worker-<target>`）。
 - 每次发布统一生成 `manifest.json`（记录 `abi_major`、SDK 版本、上游锁定 commit/tag、目标架构、产物文件名、字节大小与 SHA-256）及标准 `SHA256SUMS` 文件。
-- 所有产物在打包完成后须执行最小冒烟检查：媒体包验证 `libavformat`/`libavcodec`/`libass` 符号与配置字符串；`aoidos-asr-worker` 与 `aoidos-llm-worker` 验证 `--version` 与无 GPU 环境下的 `ggml-cpu` 回退启动。
+- 所有产物在打包完成后须执行最小冒烟检查：媒体包验证 `libavformat`/`libavcodec`/`libass` 符号与配置字符串，并从解包目录验证 8/10 位 AV1 解码至 EOF 和 Seek；`aoidos-asr-worker` 与 `aoidos-llm-worker` 验证 `--version` 与无 GPU 环境下的 `ggml-cpu` 回退启动。
 
 
 ## GPU 工具链

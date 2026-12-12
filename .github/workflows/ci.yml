@@ -18,6 +18,12 @@ on:
       - "SECURITY.md"
       - "LICENSE"
   workflow_dispatch:
+    inputs:
+      module:
+        description: Select a module to validate
+        type: choice
+        default: all
+        options: [all, media, workers, ggml, quality]
 
 permissions:
   contents: read
@@ -27,6 +33,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Select SDK modules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      media: ${{ steps.scope.outputs.media }}
+      workers: ${{ steps.scope.outputs.workers }}
+      ggml: ${{ steps.scope.outputs.ggml }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Determine affected modules
+        id: scope
+        env:
+          SDK_CI_MODULE: ${{ inputs.module }}
+        run: python3 .github/ci/select-modules.py
+
   python-and-compliance:
     name: Python lint, typecheck & compliance
     runs-on: ubuntu-latest
@@ -43,13 +68,13 @@ jobs:
         run: uv python install
 
       - name: Check Python formatting (ruff format)
-        run: uv run --group dev ruff format --check scripts/
+        run: uv run --group dev ruff format --check scripts/ .github/ci
 
       - name: Lint Python scripts (ruff check)
-        run: uv run --group dev ruff check scripts/
+        run: uv run --group dev ruff check scripts/ .github/ci
 
       - name: Static type check Python scripts (ty)
-        run: uv run --group dev ty check scripts/
+        run: uv run --group dev ty check scripts/ .github/ci
 
       - name: Run upstream manifest & LGPL compliance gate
         run: uv run python scripts/check-compliance.py
@@ -66,9 +91,59 @@ jobs:
           done
           uv run python scripts/build-ggml.py --target linux-x64 --cuda --dry-run
 
+  media-smoke:
+    name: Packaged media & AV1 smoke (${{ matrix.target }})
+    needs: [changes, python-and-compliance]
+    if: needs.changes.outputs.media == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-24.04
+          - target: win-x64
+            os: windows-2025
+          - target: macos-arm64
+            os: macos-26
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - run: uv python install
+
+      - uses: ./.github/actions/setup-linux-packages
+        if: matrix.target == 'linux-x64'
+        with:
+          profile: media
+
+      - name: Install locked Vulkan headers (Linux)
+        if: matrix.target == 'linux-x64'
+        run: |
+          headers="$RUNNER_TEMP/aoidos-vulkan-headers"
+          git clone --quiet --depth 1 --branch v1.3.290 https://github.com/KhronosGroup/Vulkan-Headers.git "$headers"
+          test "$(git -C "$headers" rev-parse HEAD)" = b379292b2ab6df5771ba9870d53cf8b2c9295daf
+          echo "CPATH=$headers/include" >> "$GITHUB_ENV"
+          echo "CC=clang" >> "$GITHUB_ENV"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
+
+      - uses: ./.github/actions/setup-media-toolchain
+        if: matrix.target != 'linux-x64'
+
+      - name: Build media
+        run: uv run python scripts/build-media.py --target "${{ matrix.target }}"
+
+      - name: Verify packaged AV1 decoding
+        run: uv run python scripts/smoke-media.py --target "${{ matrix.target }}" --archive "dist/aoidos-sdk-media-${{ matrix.target }}.${{ matrix.target == 'win-x64' && 'zip' || 'tar.gz' }}"
+
   workers-smoke:
     name: Workers build & IPC smoke (${{ matrix.target }})
-    needs: python-and-compliance
+    needs: [changes, python-and-compliance]
+    if: needs.changes.outputs.workers == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -93,12 +168,15 @@ jobs:
       - name: Install Python toolchain
         run: uv python install
 
-      - name: Install Worker build dependencies (Linux)
+      - uses: ./.github/actions/setup-linux-packages
         if: matrix.target == 'linux-x64'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ccache ninja-build patchelf libvulkan-dev glslc spirv-headers
-          ccache --set-config=max_size=1500M
+        with:
+          profile: workers
+
+      - name: Set Linux Worker compiler cache size
+        if: matrix.target == 'linux-x64'
+        run: ccache --set-config=max_size=1500M
+
       - name: Restore Linux Worker compiler cache
         if: matrix.target == 'linux-x64'
         uses: actions/cache@v5
@@ -156,6 +234,10 @@ jobs:
           CMAKE_C_COMPILER_LAUNCHER: "cmake;-E;env"
           CMAKE_CXX_COMPILER_LAUNCHER: "cmake;-E;env"
         run: uv run python scripts/build-workers.py --target win-x64 --worker all --with-upstream --require-gpu-backend vulkan
+
+      - name: Build and package standalone GGML
+        if: needs.changes.outputs.ggml == 'true'
+        run: uv run python scripts/build-ggml.py --target "${{ matrix.target }}" --require-gpu-backend "${{ matrix.target == 'macos-arm64' && 'metal' || 'vulkan' }}"
 
       - name: Verify manifest generation from packaged artifacts
         run: uv run python scripts/generate-manifest.py --dist-dir dist
