@@ -28,3 +28,4 @@
 | 004 | [三平台 CI 矩阵与 Release 清单发布流](task/004-release-manifest-and-ci.md) | `implemented` | 001、002、003 | `uv`（Python 3.15 + `ruff` + `ty`）、`.github/workflows/ci.yml` / `release.yml`、`scripts/generate-manifest.py` 与 `THIRD_PARTY_LICENSES/`（待 PR 跑通三平台 CI） |
 | 005 | [可验证的跨平台 GPU 后端与 SDK 0.1.2 发布](task/005-gpu-backends-and-release.md) | `in-progress` | 002、003、004 | Windows/Linux Vulkan、macOS Metal、Linux 可选 CUDA 及完整发布归档门禁 |
 | 006 | [三平台 AV1 软件解码与 SDK 0.1.3 发布](task/006-av1-software-decoding.md) | `done` | 001、004、005 | dav1d、C99 桥 AV1、跨平台归档解码冒烟及正式 Release |
+| 007 | [明确 macOS arm64 部署目标与 SDK v0.1.4 发布](task/007-macos-deployment-target.md) | `implemented` | 004、005、006 | 显式 macOS 最低目标及归档门禁，ABI 1 |

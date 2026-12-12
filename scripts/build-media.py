@@ -20,11 +20,14 @@ import sys
 from pathlib import Path
 
 from _sdk_common import (
+    MACOS_DEPLOYMENT_TARGET,
     SUPPORTED_TARGETS,
     copy_third_party_licenses,
     cpu_count,
     ensure_source_checkout,
     load_upstream_manifest,
+    macos_build_environment,
+    macos_cmake_flags,
     make_libs_relocatable,
     package_directory,
     repo_root,
@@ -172,7 +175,7 @@ def build_dav1d(src_dir: Path, build_dir: Path, prefix_dir: Path, target: str, e
             raise FileNotFoundError(f"缺少私有 dav1d 构建产物：{path}")
 
 
-def build_freetype(src_dir: Path, build_dir: Path, prefix_dir: Path, env: dict[str, str]) -> None:
+def build_freetype(src_dir: Path, build_dir: Path, prefix_dir: Path, target: str, env: dict[str, str]) -> None:
     """使用 CMake + Ninja 构建 FreeType 动态库。"""
     if build_dir.exists():
         shutil.rmtree(build_dir)
@@ -192,6 +195,7 @@ def build_freetype(src_dir: Path, build_dir: Path, prefix_dir: Path, env: dict[s
             "-DFT_DISABLE_HARFBUZZ=ON",
             "-DFT_DISABLE_BZIP2=ON",
             "-DFT_DISABLE_BROTLI=ON",
+            *macos_cmake_flags(target),
         ],
         env=env,
     )
@@ -290,6 +294,7 @@ def build_media_bridge(
     ]
     if shutil.which("ninja") and (target != "win-x64" or shutil.which("cl")):
         cmake_args.extend(["-G", "Ninja"])
+    cmake_args.extend(macos_cmake_flags(target))
 
     run_cmd(cmake_args, env=env)
     run_cmd(
@@ -441,6 +446,7 @@ def main() -> int:
     cache_dir = root / ".cache"
     dist_dir = root / "dist"
     flags = build_ffmpeg_configure_flags(args.target, prefix_dir)
+    cmake_flags = macos_cmake_flags(args.target)
 
     pinned_summary = " ".join(f"{name}={ref}" for name, ref in pinned.items())
     print(f"[aoidos-sdk] target={args.target}")
@@ -448,6 +454,11 @@ def main() -> int:
     print("[aoidos-sdk] ffmpeg configure flags:")
     for flag in flags:
         print(f"  {flag}")
+    if args.target == "macos-arm64":
+        print(f"[aoidos-sdk] build environment: MACOSX_DEPLOYMENT_TARGET={MACOS_DEPLOYMENT_TARGET}")
+        print("[aoidos-sdk] CMake target flags:")
+        for flag in cmake_flags:
+            print(f"  {flag}")
 
     if args.dry_run:
         print("[aoidos-sdk] --dry-run 完成（未执行下载与编译）。")
@@ -458,12 +469,12 @@ def main() -> int:
     prefix_dir.mkdir(parents=True, exist_ok=True)
 
     sources = {name: ensure_source_checkout(name, components[name], cache_dir) for name in MEDIA_COMPONENTS}
-    env = build_pkg_config_env(prefix_dir)
+    env = macos_build_environment(args.target, build_pkg_config_env(prefix_dir))
 
     # 1. 将 dav1d 静态并入动态 libavcodec，开发文件只用于本次构建。
     dav1d_prefix = build_root / "dav1d-prefix"
     build_dav1d(sources["dav1d"], build_root / "dav1d-build", dav1d_prefix, args.target, env)
-    ffmpeg_env = build_pkg_config_env(dav1d_prefix, prefix_dir)
+    ffmpeg_env = macos_build_environment(args.target, build_pkg_config_env(dav1d_prefix, prefix_dir))
     build_ffmpeg(sources["ffmpeg"], build_root / "ffmpeg-build", prefix_dir, args.target, ffmpeg_env)
 
     # 2. 构建 libass 依赖链（fribidi -> freetype -> harfbuzz -> libass）
@@ -475,7 +486,7 @@ def main() -> int:
         env,
         ["-Ddocs=false", "-Dbin=false", "-Dtests=false"],
     )
-    build_freetype(sources["freetype"], build_root / "freetype-build", prefix_dir, env)
+    build_freetype(sources["freetype"], build_root / "freetype-build", prefix_dir, args.target, env)
     build_meson_project(
         "harfbuzz",
         sources["harfbuzz"],

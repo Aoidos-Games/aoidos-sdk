@@ -24,11 +24,14 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from _sdk_common import (
+    MACOS_DEPLOYMENT_TARGET,
     SUPPORTED_TARGETS,
     copy_third_party_licenses,
     cpu_count,
     ensure_source_checkout,
     load_upstream_manifest,
+    macos_build_environment,
+    macos_cmake_flags,
     make_libs_relocatable,
     package_directory,
     repo_root,
@@ -150,6 +153,7 @@ def compile_worker_binary(
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
 
+    build_env = macos_build_environment(target, os.environ.copy())
     cmake = shutil.which("cmake")
     if cmake and (with_upstream or shutil.which("ninja") or target == "win-x64"):
         cmake_args = [
@@ -162,6 +166,7 @@ def compile_worker_binary(
             f"-DCMAKE_INSTALL_PREFIX={stage_dir.as_posix()}",
             "-DCMAKE_INSTALL_LIBDIR=lib",
         ]
+        cmake_args.extend(macos_cmake_flags(target, metal=with_upstream and gpu_backend == "metal"))
         # Windows 上仅当 cl.exe 已在 PATH 中时使用 Ninja，否则交由 Visual Studio 多配置生成器自动探测 MSVC
         if shutil.which("ninja") and (target != "win-x64" or shutil.which("cl")):
             cmake_args.extend(["-G", "Ninja"])
@@ -178,7 +183,7 @@ def compile_worker_binary(
                 cmake_args.extend(["-DAOIDOS_ENABLE_WHISPER=ON", f"-DWHISPER_SRC_DIR={upstream_src.as_posix()}"])
             else:
                 cmake_args.extend(["-DAOIDOS_ENABLE_LLAMA=ON", f"-DLLAMA_SRC_DIR={upstream_src.as_posix()}"])
-        run_cmd(cmake_args)
+        run_cmd(cmake_args, env=build_env)
         run_cmd(
             [
                 cmake,
@@ -188,36 +193,38 @@ def compile_worker_binary(
                 "Release",
                 "--parallel",
                 os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", str(cpu_count())),
-            ]
+            ],
+            env=build_env,
         )
-        run_cmd([cmake, "--install", str(build_dir), "--config", "Release"])
+        run_cmd([cmake, "--install", str(build_dir), "--config", "Release"], env=build_env)
         return stage_dir / "bin" / bin_name
 
     if with_upstream:
         raise RuntimeError("启用 --with-upstream 时必须安装 cmake")
 
     # 轻量本地回退：直接用系统 C++20 编译器编译独立模式可执行文件
-    cxx = shutil.which("g++") or shutil.which("clang++")
+    cxx_candidates = ("clang++", "g++") if target == "macos-arm64" else ("g++", "clang++")
+    cxx = next((shutil.which(candidate) for candidate in cxx_candidates if shutil.which(candidate)), None)
     if not cxx:
         raise RuntimeError("未找到 cmake、g++ 或 clang++，无法编译 Worker")
 
     out_bin = stage_dir / "bin" / bin_name
     out_bin.parent.mkdir(parents=True, exist_ok=True)
-    run_cmd(
-        [
-            cxx,
-            "-std=c++20",
-            "-O2",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            f"-I{(root / 'workers' / 'common').as_posix()}",
-            f'-DAOIDOS_SDK_VERSION="{sdk_version}"',
-            str(worker_dir / "src" / "main.cpp"),
-            "-o",
-            str(out_bin),
-        ]
-    )
+    compiler_args = [
+        cxx,
+        "-std=c++20",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        f"-I{(root / 'workers' / 'common').as_posix()}",
+        f'-DAOIDOS_SDK_VERSION="{sdk_version}"',
+        str(worker_dir / "src" / "main.cpp"),
+    ]
+    if target == "macos-arm64":
+        compiler_args.extend(["-arch", "arm64", f"-mmacosx-version-min={MACOS_DEPLOYMENT_TARGET}"])
+    compiler_args.extend(["-o", str(out_bin)])
+    run_cmd(compiler_args, env=build_env)
     return out_bin
 
 
@@ -272,6 +279,9 @@ def main() -> int:
             f"with_upstream={args.with_upstream} gpu_backend={gpu_backend or 'CPU-only'} "
             f"pinned_{upstream_key}={components[upstream_key]['ref']}"
         )
+
+    if args.target == "macos-arm64":
+        print(f"[aoidos-sdk] macOS deployment baseline: {MACOS_DEPLOYMENT_TARGET}")
 
     if args.dry_run:
         print("[aoidos-sdk] --dry-run 完成（未执行编译）。")
