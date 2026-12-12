@@ -34,7 +34,8 @@ from _sdk_common import (
     verify_dynamic_libs,
 )
 
-MEDIA_COMPONENTS = ("ffmpeg", "libass", "harfbuzz", "freetype", "fribidi")
+MEDIA_COMPONENTS = ("ffmpeg", "dav1d", "libass", "harfbuzz", "freetype", "fribidi")
+FFMPEG_PKG_CONFIG_LIBRARIES = {"libavcodec", "libavfilter", "libavformat", "libavutil", "libswresample", "libswscale"}
 
 
 def build_ffmpeg_configure_flags(target: str, prefix_dir: Path) -> list[str]:
@@ -43,6 +44,8 @@ def build_ffmpeg_configure_flags(target: str, prefix_dir: Path) -> list[str]:
         f"--prefix={prefix_dir.as_posix()}",
         "--disable-static",
         "--enable-shared",
+        "--enable-libdav1d",
+        "--pkg-config-flags=--static",
         "--disable-programs",
         "--disable-doc",
         "--disable-debug",
@@ -55,7 +58,8 @@ def build_ffmpeg_configure_flags(target: str, prefix_dir: Path) -> list[str]:
         "--disable-bzlib",
         "--enable-protocol=file",
         "--enable-demuxer=matroska,mov,mp4,m4a,mpegts,flv,avi,ogg,wav,flac,mp3,aac,srt,ass,webvtt",
-        "--enable-decoder=h264,hevc,av1,vp9,vp8,mpeg2video,aac,ac3,eac3,mp3,opus,vorbis,flac,pcm_s16le,pcm_f32le,subrip,ass,webvtt",
+        "--enable-decoder=h264,hevc,av1,libdav1d,vp9,vp8,mpeg2video,aac,ac3,eac3,mp3,opus,vorbis,flac,"
+        "pcm_s16le,pcm_f32le,subrip,ass,webvtt",
         "--enable-parser=h264,hevc,av1,vp9,aac,ac3,opus,flac,mpegaudio",
         "--enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc",
         "--enable-swscale",
@@ -94,10 +98,12 @@ def build_ffmpeg_configure_flags(target: str, prefix_dir: Path) -> list[str]:
     return flags
 
 
-def build_pkg_config_env(prefix_dir: Path) -> dict[str, str]:
-    """构造指向 prefix_dir 的 PKG_CONFIG_PATH 环境变量。"""
+def build_pkg_config_env(*prefix_dirs: Path) -> dict[str, str]:
+    """让 pkg-config 优先解析构建脚本安装的依赖。"""
     env = os.environ.copy()
-    pc_dirs = [str(prefix_dir / "lib" / "pkgconfig"), str(prefix_dir / "lib64" / "pkgconfig")]
+    pc_dirs = [
+        (prefix_dir / libdir / "pkgconfig").as_posix() for prefix_dir in prefix_dirs for libdir in ("lib", "lib64")
+    ]
     existing = env.get("PKG_CONFIG_PATH", "")
     if existing:
         pc_dirs.append(existing)
@@ -112,8 +118,10 @@ def build_meson_project(
     prefix_dir: Path,
     env: dict[str, str],
     extra_args: list[str],
+    *,
+    default_library: str = "shared",
 ) -> None:
-    """使用 Meson + Ninja 构建并安装动态库。"""
+    """使用 Meson + Ninja 构建并安装上游库。"""
     if build_dir.exists():
         shutil.rmtree(build_dir)
     cmd = [
@@ -123,7 +131,7 @@ def build_meson_project(
         str(src_dir),
         f"--prefix={prefix_dir.as_posix()}",
         "--buildtype=release",
-        "--default-library=shared",
+        f"--default-library={default_library}",
         "--libdir=lib",
         *extra_args,
     ]
@@ -131,6 +139,28 @@ def build_meson_project(
     run_cmd(["meson", "compile", "-C", str(build_dir), "-j", str(cpu_count())], env=env)
     run_cmd(["meson", "install", "-C", str(build_dir)], env=env)
     print(f"[aoidos-sdk] 完成构建并安装 {name}")
+
+
+def build_dav1d(src_dir: Path, build_dir: Path, prefix_dir: Path, target: str, env: dict[str, str]) -> None:
+    """为 FFmpeg 构建带 SIMD 与高位深支持的私有 dav1d 静态库。"""
+    build_meson_project(
+        "dav1d",
+        src_dir,
+        build_dir,
+        prefix_dir,
+        env,
+        ["-Dbitdepths=8,16", "-Denable_asm=true", "-Denable_tools=false", "-Denable_tests=false"],
+        default_library="static",
+    )
+    if target == "win-x64":
+        lib_dir = prefix_dir / "lib"
+        msvc_library = lib_dir / "dav1d.lib"
+        meson_library = lib_dir / "libdav1d.a"
+        if meson_library.is_file():
+            # Meson 用 .a 扩展名保存的静态归档仍是 COFF；FFmpeg MSVC 将 -ldav1d 转译为 dav1d.lib。
+            shutil.copyfile(meson_library, msvc_library)
+        elif not msvc_library.is_file():
+            raise FileNotFoundError(f"未找到 dav1d 的 MSVC 静态库：{msvc_library}")
 
 
 def build_freetype(src_dir: Path, build_dir: Path, prefix_dir: Path, env: dict[str, str]) -> None:
@@ -264,6 +294,24 @@ def verify_windows_media_runtime(prefix_dir: Path) -> None:
         if library_version() <= 0:
             raise RuntimeError("Windows libass 运行时版本不合法")
         print("[aoidos-sdk] Windows 媒体 DLL 加载与 LGPL 运行时校验通过")
+
+
+def make_media_pkg_config_relocatable(prefix_dir: Path) -> None:
+    """发布共享库的 pkg-config 描述，移除 FFmpeg 静态链接所用的私有依赖。"""
+    pkg_config_dir = prefix_dir / "lib" / "pkgconfig"
+    for pc_file in pkg_config_dir.glob("*.pc"):
+        lines = []
+        ffmpeg_library = pc_file.stem in FFMPEG_PKG_CONFIG_LIBRARIES
+        for line in pc_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith("prefix="):
+                line = "prefix=${pcfiledir}/../.."
+            else:
+                line = line.replace(prefix_dir.as_posix(), "${prefix}").replace(str(prefix_dir), "${prefix}")
+            if ffmpeg_library and line.startswith("Libs.private:"):
+                # FFmpeg 只发布动态库，消费端不应链接构建时的 dav1d 静态库。
+                continue
+            lines.append(line)
+        pc_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def verify_ffmpeg_lgpl_metadata(prefix_dir: Path) -> None:
@@ -426,12 +474,16 @@ def main() -> int:
         libass_opts,
     )
 
-    # 2. 构建精简 LGPL FFmpeg 动态库与 C99 稳定桥接库
-    build_ffmpeg(sources["ffmpeg"], build_root / "ffmpeg-build", prefix_dir, args.target, env)
+    # 2. 将 dav1d 静态并入动态 libavcodec，开发文件只用于本次构建。
+    dav1d_prefix = build_root / "dav1d-prefix"
+    build_dav1d(sources["dav1d"], build_root / "dav1d-build", dav1d_prefix, args.target, env)
+    ffmpeg_env = build_pkg_config_env(dav1d_prefix, prefix_dir)
+    build_ffmpeg(sources["ffmpeg"], build_root / "ffmpeg-build", prefix_dir, args.target, ffmpeg_env)
     build_media_bridge(root, build_root / "bridge-build", prefix_dir, args.target, env)
 
     # 3. 改写为可重定位动态库，再执行运行时 LGPL 符号与动态库依赖核验
     make_libs_relocatable(prefix_dir / "lib", args.target, build_root)
+    make_media_pkg_config_relocatable(prefix_dir)
     verify_ffmpeg_lgpl_metadata(prefix_dir)
     verify_dynamic_libs(prefix_dir / "lib", args.target, build_root)
     if (prefix_dir / "bin").is_dir():

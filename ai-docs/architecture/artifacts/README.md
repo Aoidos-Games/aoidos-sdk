@@ -14,12 +14,16 @@ GitHub Actions 矩阵统一构建并发布以下 3 个目标平台（不支持 m
 
 | 产物包 | 包含内容 | 许可证边界 |
 | --- | --- | --- |
-| `aoidos-sdk-media-<target>` | 精简 LGPL FFmpeg 动态库（含平台硬件解码支持，具体接入取决于下游）+ **`libass`** 动态库（含轻量依赖 HarfBuzz / FreeType / FriBidi）、C 头文件、`pkg-config` 元数据、可选 CI 预生成 `bindgen` 绑定（`bindings.rs`，供下游 `aoidos-kit::aoidos-media` 零 `libclang` 消费）与 `THIRD_PARTY_LICENSES/` | FFmpeg（LGPL）+ `libass`（ISC），均兼容 Apache-2.0 动态链接分发 |
+| `aoidos-sdk-media-<target>` | 精简 LGPL FFmpeg 动态库（内含 dav1d AV1 软件解码器，同时保留 FFmpeg 平台硬件解码组件）+ **`libass`** 动态库（含轻量依赖 HarfBuzz / FreeType / FriBidi）、C 头文件、`pkg-config` 元数据、可选 CI 预生成 `bindgen` 绑定（`bindings.rs`，供下游 `aoidos-kit::aoidos-media` 零 `libclang` 消费）与 `THIRD_PARTY_LICENSES/` | FFmpeg（LGPL）、dav1d（BSD-2-Clause）、`libass`（ISC） |
 | `aoidos-sdk-ggml-<target>` | `ggml-base`、`ggml-cpu`、`ggml-vulkan`（Win/Linux）、`ggml-metal`（macOS）动态后端与许可证文件 | MIT |
 | `aoidos-sdk-ggml-cuda-<target>` | Linux 的独立 CUDA 插件（按需构建，与 LLM Worker 的 GGML ABI 配套） | MIT / CUDA 运行时重分发条款 |
 | `aoidos-sdk-asr-worker-<target>` | **`aoidos-asr-worker`**（集成 Silero VAD + `whisper.cpp`）及配套动态后端运行目录 | MIT |
 | `aoidos-sdk-llm-worker-<target>` | **`aoidos-llm-worker`**（集成 `llama.cpp` 翻译与轻量 NMT）及配套动态后端运行目录 | MIT |
 | `manifest.json` + `SHA256SUMS` | 记录 SDK Release 版本、ABI 主版本号、上游锁定 commit、目标平台、产物文件名、字节大小与 SHA-256 | 供下游 `sdk-lock.toml` 与 `cargo xtask fetch-sdk` 自动拉取校验 |
+
+## AV1 软件解码
+
+媒体包将 dav1d 静态链接进动态 `libavcodec`，运行时由 SDK 提供完整的 AV1 软件解码，无需另装 dav1d。C99 桥显式选用 dav1d，视频继续经 ABI 1 的接口输出 RGBA8。媒体包的原生 FFmpeg API 保留平台硬件解码组件，是否启用取决于调用方。
 
 ## 仓库职责边界与目录规划
 

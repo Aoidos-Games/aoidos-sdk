@@ -183,6 +183,10 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         run: uv run python scripts/build-media.py --target "${{ matrix.target }}"
 
+      - name: Verify AV1 software decoding from the media archive
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && !contains(fromJSON('["v0.1.0", "v0.1.1", "v0.1.2"]'), inputs.source_tag) }}
+        run: uv run python scripts/smoke-media.py --target "${{ matrix.target }}" --archive "dist/aoidos-sdk-media-${{ matrix.target }}.${{ matrix.target == 'win-x64' && 'zip' || 'tar.gz' }}"
+
       - name: Build ggml dynamic backends
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         run: uv run python scripts/build-ggml.py --target "${{ matrix.target }}" ${{ (startsWith(inputs.source_tag, 'v0.1.0') || startsWith(inputs.source_tag, 'v0.1.1')) && ' ' || format('--require-gpu-backend {0}', matrix.target == 'macos-arm64' && 'metal' || 'vulkan') }}

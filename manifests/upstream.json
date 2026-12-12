@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "sdk_version": "0.1.2",
+  "sdk_version": "0.1.3",
   "abi_major": 1,
   "targets": [
     "win-x64",
@@ -23,6 +23,15 @@
       "license": "LGPL-2.1-or-later",
       "linkage": "dynamic",
       "notes": "严格精简 LGPL 动态库构建，禁止 --enable-gpl 与 --enable-nonfree"
+    },
+    "dav1d": {
+      "package": "media",
+      "repo": "https://github.com/videolan/dav1d",
+      "ref": "1.5.5",
+      "commit": "6c7bee685677fd997a431302be4fea8ea4017606",
+      "license": "BSD-2-Clause",
+      "linkage": "static-into-ffmpeg",
+      "notes": "静态并入 LGPL 动态 libavcodec，提供 AV1 8/10/12 位软件解码"
     },
     "libass": {
       "package": "media",
