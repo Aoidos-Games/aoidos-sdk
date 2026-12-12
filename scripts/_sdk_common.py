@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -18,6 +19,7 @@ from pathlib import Path
 
 SUPPORTED_TARGETS = ("linux-x64", "macos-arm64", "win-x64")
 SUPPORTED_GPU_BACKENDS = ("vulkan", "metal")
+MACOS_DEPLOYMENT_TARGET = "14.0"
 
 FORBIDDEN_RUNTIME_LIBS = (
     "libx264",
@@ -65,6 +67,26 @@ def run_compliance_gate(root: Path | None = None) -> None:
     """在实际构建前强制执行合规与清单门禁。"""
     base = root or repo_root()
     run_cmd([sys.executable, str(base / "scripts" / "check-compliance.py"), "--repo-root", str(base)])
+
+
+def macos_build_environment(target: str, env: dict[str, str]) -> dict[str, str]:
+    """向 Clang、Meson、FFmpeg configure 及其子进程传递统一部署目标。"""
+    if target == "macos-arm64":
+        return {**env, "MACOSX_DEPLOYMENT_TARGET": MACOS_DEPLOYMENT_TARGET}
+    return env
+
+
+def macos_cmake_flags(target: str, *, metal: bool = False) -> list[str]:
+    """显式配置 CMake 目标架构和部署版本，避免复用宿主默认值。"""
+    if target != "macos-arm64":
+        return []
+    flags = [
+        "-DCMAKE_OSX_ARCHITECTURES=arm64",
+        f"-DCMAKE_OSX_DEPLOYMENT_TARGET={MACOS_DEPLOYMENT_TARGET}",
+    ]
+    if metal:
+        flags.append(f"-DGGML_METAL_MACOSX_VERSION_MIN={MACOS_DEPLOYMENT_TARGET}")
+    return flags
 
 
 def ensure_source_checkout(component_name: str, component_info: dict, cache_dir: Path) -> Path:
@@ -269,8 +291,62 @@ def verify_dynamic_libs(lib_dir: Path, target: str, build_root: Path) -> None:
                     raise RuntimeError(f"{lib.name} 检测到禁止的外部 DLL 依赖: {forbidden}")
 
 
+def macos_binary_deployment(path: Path) -> tuple[int, int, int]:
+    """读取原生 arm64 Mach-O 的平台版本命令。"""
+    magic_64 = 0xFEEDFACF
+    cpu_arm64 = 0x0100000C
+    lc_build_version = 0x32
+    lc_version_min_macosx = 0x24
+    with path.open("rb") as binary:
+        header = binary.read(32)
+        if len(header) != 32:
+            raise RuntimeError(f"{path.name} 缺少完整的 Mach-O 头")
+        magic, cpu, _, _, commands, command_bytes, _, _ = struct.unpack("<8I", header)
+        if magic != magic_64 or cpu != cpu_arm64:
+            raise RuntimeError(f"{path.name} 不是单架构 macOS arm64 Mach-O")
+        if command_bytes > path.stat().st_size - len(header) or commands > command_bytes // 8:
+            raise RuntimeError(f"{path.name} 的 Mach-O 加载命令越界")
+        remaining = command_bytes
+        for _ in range(commands):
+            if remaining < 8:
+                break
+            command, size = struct.unpack("<2I", binary.read(8))
+            if not 8 <= size <= remaining:
+                break
+            if command == lc_build_version and size >= 24:
+                platform, version = struct.unpack("<2I", binary.read(8))
+                if platform != 1:  # PLATFORM_MACOS
+                    raise RuntimeError(f"{path.name} 的 Mach-O 平台不是 macOS")
+                return version >> 16, (version >> 8) & 0xFF, version & 0xFF
+            if command == lc_version_min_macosx and size == 16:
+                (version,) = struct.unpack("<I", binary.read(4))
+                return version >> 16, (version >> 8) & 0xFF, version & 0xFF
+            binary.seek(size - 8, os.SEEK_CUR)
+            remaining -= size
+    raise RuntimeError(f"{path.name} 缺少有效的 macOS 部署版本")
+
+
+def verify_macos_deployment(stage_dir: Path, package: str) -> None:
+    """核对归档内的动态库、后端插件与 Worker 可执行文件。"""
+    binaries = macos_dynamic_files(stage_dir)
+    if package in {"asr-worker", "llm-worker"}:
+        binaries.append(stage_dir / "bin" / f"aoidos-{package}")
+    if not binaries:
+        raise RuntimeError(f"{package} 暂存目录缺少 macOS 运行时产物")
+    major, minor = (int(part) for part in MACOS_DEPLOYMENT_TARGET.split("."))
+    baseline = (major, minor, 0)
+    for path in binaries:
+        minimum = macos_binary_deployment(path)
+        if minimum > baseline:
+            version = ".".join(str(part) for part in minimum)
+            raise RuntimeError(f"{path.name} 需要 macOS {version}，高于部署目标 {MACOS_DEPLOYMENT_TARGET}")
+    print(f"[aoidos-sdk] {package}: 已验证 {len(binaries)} 个 arm64 Mach-O，最低版本均不高于 {MACOS_DEPLOYMENT_TARGET}")
+
+
 def package_directory(stage_dir: Path, dist_dir: Path, package: str, target: str) -> Path:
     """将 stage_dir 确定性打包到 dist/aoidos-sdk-<package>-<target>.(tar.gz|zip)。"""
+    if target == "macos-arm64":
+        verify_macos_deployment(stage_dir, package)
     dist_dir.mkdir(parents=True, exist_ok=True)
     archive_base = f"aoidos-sdk-{package}-{target}"
 

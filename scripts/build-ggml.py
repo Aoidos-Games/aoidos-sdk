@@ -18,12 +18,15 @@ import shutil
 from pathlib import Path
 
 from _sdk_common import (
+    MACOS_DEPLOYMENT_TARGET,
     SUPPORTED_TARGETS,
     copy_third_party_licenses,
     cpu_count,
     ensure_source_checkout,
     linux_cuda_runtime_dependencies,
     load_upstream_manifest,
+    macos_build_environment,
+    macos_cmake_flags,
     make_libs_relocatable,
     package_directory,
     repo_root,
@@ -87,6 +90,7 @@ def build_ggml_cmake_flags(
                 "-DCMAKE_INSTALL_RPATH=@loader_path",
             ]
         )
+        flags.extend(macos_cmake_flags(target, metal=backend == "metal"))
     else:
         backend = select_gpu_backend(target, require_gpu_backend)
         enable_vulkan = backend == "vulkan" or target == "linux-x64"
@@ -191,6 +195,8 @@ def main() -> int:
         require_gpu_backend=args.require_gpu_backend,
     )
     print(f"[aoidos-sdk] package={package_name} target={args.target}")
+    if args.target == "macos-arm64":
+        print(f"[aoidos-sdk] macOS deployment baseline: {MACOS_DEPLOYMENT_TARGET}")
     print(f"[aoidos-sdk] pinned ref: llama.cpp(ggml)={llama_info['ref']}")
     print("[aoidos-sdk] cmake flags:")
     for flag in cmake_flags:
@@ -210,6 +216,7 @@ def main() -> int:
         shutil.rmtree(cmake_build_dir)
 
     ggml_env = os.environ.copy()
+    ggml_env = macos_build_environment(args.target, ggml_env)
     if args.target == "win-x64":
         ggml_env.pop("CC", None)
         ggml_env.pop("CXX", None)
