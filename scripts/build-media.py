@@ -235,12 +235,13 @@ def build_ffmpeg(
             ff_env["MSYS2_ENV_CONV_EXCL"] = f"{existing};PKG_CONFIG_PATH;PKG_CONFIG_LIBDIR"
         else:
             ff_env["MSYS2_ENV_CONV_EXCL"] = "PKG_CONFIG_PATH;PKG_CONFIG_LIBDIR"
+        ff_env["PATH"] = os.pathsep.join((str(Path(pkg_config).parent), ff_env["PATH"]))
         run_cmd([pkg_config, "--modversion", "dav1d"], env=ff_env)
         run_cmd([pkg_config, "--static", "--cflags", "--libs", "dav1d"], env=ff_env)
         configure_path = (src_dir / "configure").as_posix()
         try:
             run_cmd(
-                [bash, configure_path, f"--pkg-config={Path(pkg_config).as_posix()}", *flags],
+                [bash, configure_path, "--pkg-config=pkg-config.exe", *flags],
                 cwd=build_dir,
                 env=ff_env,
             )
