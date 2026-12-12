@@ -1,6 +1,6 @@
 # 006 — 三平台 AV1 软件解码与 SDK 0.1.3 发布
 
-- 状态：`in-progress`
+- 状态：`done`
 - 依赖：[001](001-ffmpeg-lgpl-builds.md)、[004](004-release-manifest-and-ci.md)、[005](005-gpu-backends-and-release.md)
 
 ## 目标与范围
@@ -15,9 +15,9 @@ SDK v0.1.2 的 FFmpeg 7.1.5 注册了原生 AV1 解码器。该解码器依赖�
 
 ## 验收与验证
 
-- [ ] Linux x64、Windows x64 和 macOS ARM64 媒体归档均通过软件 AV1 测试。
+- [x] Linux x64、Windows x64 和 macOS ARM64 媒体归档均通过软件 AV1 测试。
 - [x] Linux Echo 现有测试通过 SDK ABI 1 呈现 1080p 10 位 AV1 并完成 Seek。
-- [ ] GitHub Release 发布 v0.1.3，并核对清单、全部归档 SHA-256 与 ABI 主版本。
+- [x] GitHub Release 发布 v0.1.3，并核对清单、全部归档 SHA-256 与 ABI 主版本。
 
 | 环境或命令 | 预期 | 实际结果 |
 | --- | --- | --- |
@@ -28,5 +28,7 @@ SDK v0.1.2 的 FFmpeg 7.1.5 注册了原生 AV1 解码器。该解码器依赖�
 | 两个新的 Ubuntu 24.04 容器执行 Worker APT 缓存流程 | 使用相同缓存键，跳过第三方源；再次安装可复用已下载归档 | 首次 12.2 MB，复用后 0 B |
 
 ## 结果与剩余项
+
+[SDK v0.1.3](https://github.com/Aoidos-Games/aoidos-sdk/releases/tag/v0.1.3) 已从 `26c1c9477ef41e7b438660f7379101e040ef74e5` 发布。三平台媒体归档在正式 CD 验证了 8 位 MP4 和 10 位 MKV 软件解码。发布清单与 GitHub 的 13 个二进制归档 SHA-256 一致，包含 Linux CUDA 插件。[正式 CD](https://github.com/Aoidos-Games/aoidos-sdk/actions/runs/48947240406)
 
 SDK 归档与 C99 桥的契约见[模块化产物](../architecture/artifacts/README.md#av1-软件解码)。硬件探测及 NV12/P010 直通依赖后续 SDK 接口和下游适配。
