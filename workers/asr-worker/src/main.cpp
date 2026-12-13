@@ -216,7 +216,7 @@ void whisper_log_callback(enum ggml_log_level, const char* message, void*) {
 
 class Recognizer {
  public:
-  explicit Recognizer(const Options& options) : options_(options) {}
+  Recognizer(const Options& options, const char* argv0) : options_(options), argv0_(argv0) {}
 
   ~Recognizer() {
     if (context_ != nullptr) {
@@ -233,6 +233,7 @@ class Recognizer {
       return false;
     }
 
+    load_backends();
     whisper_log_set(whisper_log_callback, nullptr);
     auto context_params = whisper_context_default_params();
     context_params.use_gpu = !options_.force_cpu;
@@ -308,21 +309,43 @@ class Recognizer {
   }
 
  private:
+  void load_backends() {
+    if (backends_loaded_) {
+      return;
+    }
+    backends_loaded_ = true;
+
+    // 动态后端探测可能初始化 GPU 驱动，延迟到首条推理请求，避免阻塞 IPC 握手。
+    ggml_log_set(whisper_log_callback, nullptr);
+    if (auto path = executable_path(argv0_)) {
+      const auto bin_dir = path->parent_path();
+      const auto bin_dir_utf8 = aoidos::paths::to_utf8(bin_dir);
+      ggml_backend_load_all_from_path(bin_dir_utf8.c_str());
+#ifndef _WIN32
+      const auto lib_dir_utf8 = aoidos::paths::to_utf8(bin_dir.parent_path() / "lib");
+      ggml_backend_load_all_from_path(lib_dir_utf8.c_str());
+#endif
+    }
+  }
+
   const Options& options_;
+  const char* argv0_;
+  bool backends_loaded_ = false;
   whisper_context* context_ = nullptr;
 };
 
 #endif
 
-int run_ipc_loop(const Options& options) {
+int run_ipc_loop(const Options& options, const char* argv0) {
 #ifndef AOIDOS_WITH_WHISPER
   (void)options;
+  (void)argv0;
 #endif
   aoidos::ipc::configure_binary_stdio();
   aoidos::ipc::log_jsonl(kWorkerName, "info", "startup", active_backend_label());
 
 #ifdef AOIDOS_WITH_WHISPER
-  Recognizer recognizer(options);
+  Recognizer recognizer(options, argv0);
 #endif
 
   while (const auto frame = aoidos::ipc::read_frame(std::cin)) {
@@ -461,24 +484,12 @@ int worker_main(int argc, char** argv) {
   }
   discover_bundled_vad_model(argc, argv, options);
 #ifdef AOIDOS_WITH_WHISPER
-  if (options.model_path.has_value()) {
-    if (options.vad_enabled && !options.vad_model_path.has_value()) {
-      aoidos::ipc::log_jsonl(kWorkerName, "error", "arguments", "bundled Silero model missing; set --vad-model");
-      return 2;
-    }
-    ggml_log_set(whisper_log_callback, nullptr);
-    if (auto path = executable_path(argc > 0 ? argv[0] : "")) {
-      const auto bin_dir = path->parent_path();
-      const auto bin_dir_utf8 = aoidos::paths::to_utf8(bin_dir);
-      ggml_backend_load_all_from_path(bin_dir_utf8.c_str());
-#ifndef _WIN32
-      const auto lib_dir_utf8 = aoidos::paths::to_utf8(bin_dir.parent_path() / "lib");
-      ggml_backend_load_all_from_path(lib_dir_utf8.c_str());
-#endif
-    }
+  if (options.model_path.has_value() && options.vad_enabled && !options.vad_model_path.has_value()) {
+    aoidos::ipc::log_jsonl(kWorkerName, "error", "arguments", "bundled Silero model missing; set --vad-model");
+    return 2;
   }
 #endif
-  return run_ipc_loop(options);
+  return run_ipc_loop(options, argc > 0 ? argv[0] : "");
 }
 
 #ifdef _WIN32

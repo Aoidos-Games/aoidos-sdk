@@ -8,15 +8,32 @@
     "macos-arm64"
   ],
   "packages": [
-    "media",
+    "ffmpeg",
+    "dav1d",
+    "libass",
+    "harfbuzz",
+    "freetype",
+    "fribidi",
+    "media-bridge",
+    "whisper-cpp",
+    "llama-cpp",
+    "silero-vad",
     "ggml",
     "ggml-cuda",
     "asr-worker",
     "llm-worker"
   ],
+  "package_dependencies": {
+    "harfbuzz": ["freetype"],
+    "libass": ["harfbuzz", "freetype", "fribidi"],
+    "media-bridge": ["ffmpeg"],
+    "asr-worker": ["whisper-cpp", "silero-vad"],
+    "llm-worker": ["llama-cpp"],
+    "ggml-cuda": ["llama-cpp"]
+  },
   "components": {
     "ffmpeg": {
-      "package": "media",
+      "package": "ffmpeg",
       "repo": "https://github.com/FFmpeg/FFmpeg",
       "ref": "n7.1.5",
       "commit": "3a0867c2bfda4a4d4309ca1a8cbdc6175e67f587",
@@ -25,7 +42,7 @@
       "notes": "严格精简 LGPL 动态库构建，禁止 --enable-gpl 与 --enable-nonfree"
     },
     "dav1d": {
-      "package": "media",
+      "package": "dav1d",
       "repo": "https://github.com/videolan/dav1d",
       "ref": "1.5.5",
       "commit": "6c7bee685677fd997a431302be4fea8ea4017606",
@@ -34,7 +51,7 @@
       "notes": "静态并入 LGPL 动态 libavcodec，提供 AV1 8/10/12 位软件解码"
     },
     "libass": {
-      "package": "media",
+      "package": "libass",
       "repo": "https://github.com/libass/libass",
       "ref": "0.17.5",
       "commit": "4a05d8127f525943ebf45fdc6497c9e665947f0d",
@@ -43,7 +60,7 @@
       "notes": "Phase 1 标配 ASS/SSA 字幕渲染库"
     },
     "harfbuzz": {
-      "package": "media",
+      "package": "harfbuzz",
       "repo": "https://github.com/harfbuzz/harfbuzz",
       "ref": "10.2.0",
       "commit": "7b27c8edd46c674e01dd226fa9e1aa7549f5c436",
@@ -52,7 +69,7 @@
       "notes": "libass 文本塑形依赖"
     },
     "freetype": {
-      "package": "media",
+      "package": "freetype",
       "repo": "https://gitlab.freedesktop.org/freetype/freetype",
       "ref": "VER-2-13-3",
       "commit": "42608f77f20749dd6ddc9e0536788eaad70ea4b5",
@@ -61,7 +78,7 @@
       "notes": "libass 字形光栅化依赖"
     },
     "fribidi": {
-      "package": "media",
+      "package": "fribidi",
       "repo": "https://github.com/fribidi/fribidi",
       "ref": "v1.0.16",
       "commit": "68162babff4f39c4e2dc164a5e825af93bda9983",
@@ -70,7 +87,7 @@
       "notes": "libass 双向文本排版依赖"
     },
     "whisper.cpp": {
-      "package": "asr-worker",
+      "package": "whisper-cpp",
       "repo": "https://github.com/ggml-org/whisper.cpp",
       "ref": "v1.9.2",
       "commit": "306c88f4d1286aec1bf96e544632897886af5501",
@@ -79,7 +96,7 @@
       "notes": "离线语音识别推理引擎，复用 GGML_BACKEND_DL 动态后端"
     },
     "llama.cpp": {
-      "package": "llm-worker",
+      "package": "llama-cpp",
       "repo": "https://github.com/ggml-org/llama.cpp",
       "ref": "b13146",
       "commit": "ade310008647ae40fd48287d0eab6563c061fc31",
@@ -88,7 +105,7 @@
       "notes": "离线字幕翻译推理引擎，复用 GGML_BACKEND_DL 动态后端"
     },
     "silero-vad": {
-      "package": "asr-worker",
+      "package": "silero-vad",
       "repo": "https://github.com/snakers4/silero-vad",
       "ref": "v6.2",
       "commit": "be95df9152c0d7618fa1edfeb296fc3dae32376f",

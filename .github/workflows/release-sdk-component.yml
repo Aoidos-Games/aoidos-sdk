@@ -1,0 +1,40 @@
+name: Release one SDK component
+
+on:
+  workflow_call:
+    inputs:
+      component:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
+      source_ref:
+        required: true
+        type: string
+jobs:
+  publish:
+    name: Upload ${{ inputs.component }} to ${{ inputs.tag }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: aoidos-sdk-release-${{ inputs.tag }}
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sdk-component-${{ inputs.component }}-{linux-x64,macos-arm64,win-x64}
+          path: dist
+          merge-multiple: true
+      - name: Upload component and refresh checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_TAG: ${{ inputs.tag }}
+          SDK_COMPONENT: ${{ inputs.component }}
+          SDK_SOURCE_SHA: ${{ inputs.source_ref }}
+        run: bash .github/release/publish-component.sh

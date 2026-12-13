@@ -1,0 +1,87 @@
+include("${AOIDOS_SDK_ROOT}/cmake/sdk/common.cmake")
+include("${AOIDOS_SDK_ROOT}/cmake/sdk/relocate-media-pkgconfig.cmake")
+foreach(
+  _required
+  AOIDOS_SDK_ROOT
+  AOIDOS_SDK_CACHE
+  AOIDOS_SDK_TARGET
+  AOIDOS_SDK_OUT
+  MEDIA_SOURCE
+  MEDIA_STAGE
+  MEDIA_COMPONENT)
+  if(NOT DEFINED ${_required})
+    message(FATAL_ERROR "stage-media-component requires ${_required}")
+  endif()
+endforeach()
+if(NOT EXISTS "${MEDIA_SOURCE}")
+  message(FATAL_ERROR "Component install tree is missing: ${MEDIA_SOURCE}")
+endif()
+if(MEDIA_LICENSES)
+  string(REPLACE "|" ";" MEDIA_LICENSES "${MEDIA_LICENSES}")
+endif()
+file(REMOVE_RECURSE "${MEDIA_STAGE}")
+file(MAKE_DIRECTORY "${MEDIA_STAGE}")
+file(COPY "${MEDIA_SOURCE}/" DESTINATION "${MEDIA_STAGE}")
+if(MEDIA_COMPONENT STREQUAL "media-bridge")
+  aoidos_sdk_install_licenses("${MEDIA_STAGE}")
+else()
+  aoidos_sdk_install_licenses("${MEDIA_STAGE}" ${MEDIA_LICENSES})
+endif()
+aoidos_media_relocate_pkgconfig("${MEDIA_STAGE}")
+if(NOT MEDIA_COMPONENT STREQUAL "dav1d")
+  aoidos_sdk_relocate("${MEDIA_STAGE}")
+endif()
+
+if(MEDIA_COMPONENT STREQUAL "ffmpeg")
+  aoidos_sdk_verify_runtime("${MEDIA_STAGE}")
+  set(_smoke_build "${AOIDOS_SDK_OUT}/media-smoke/ffmpeg-${AOIDOS_SDK_TARGET}")
+  set(_smoke_platform_args)
+  if(AOIDOS_SDK_TARGET STREQUAL "macos-arm64")
+    list(APPEND _smoke_platform_args -DCMAKE_OSX_ARCHITECTURES=arm64
+         "-DCMAKE_OSX_DEPLOYMENT_TARGET=${AOIDOS_SDK_MACOS_DEPLOYMENT_TARGET}")
+  endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${AOIDOS_SDK_ROOT}/cmake/sdk/ffmpeg-smoke" -B "${_smoke_build}"
+            -DCMAKE_BUILD_TYPE=Release ${_smoke_platform_args} "-DAOIDOS_MEDIA_PREFIX=${MEDIA_STAGE}"
+    RESULT_VARIABLE _configure_result COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_smoke_build}" --config Release
+                  RESULT_VARIABLE _build_result COMMAND_ERROR_IS_FATAL ANY)
+  if(AOIDOS_SDK_TARGET STREQUAL "win-x64")
+    set(_smoke_executable "${_smoke_build}/bin/aoidos-ffmpeg-lgpl-smoke.exe")
+    set(_runtime_path "$ENV{PATH}")
+    if(_runtime_path)
+      set(_runtime_path "${MEDIA_STAGE}/bin;${MEDIA_STAGE}/lib;${_runtime_path}")
+    else()
+      set(_runtime_path "${MEDIA_STAGE}/bin;${MEDIA_STAGE}/lib")
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PATH=${_runtime_path}" "${_smoke_executable}"
+                    RESULT_VARIABLE _smoke_result COMMAND_ECHO STDOUT)
+  else()
+    set(_smoke_executable "${_smoke_build}/bin/aoidos-ffmpeg-lgpl-smoke")
+    if(AOIDOS_SDK_TARGET STREQUAL "macos-arm64")
+      set(_runtime_key DYLD_LIBRARY_PATH)
+    else()
+      set(_runtime_key LD_LIBRARY_PATH)
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "${_runtime_key}=${MEDIA_STAGE}/lib" "${_smoke_executable}"
+                    RESULT_VARIABLE _smoke_result COMMAND_ECHO STDOUT)
+  endif()
+  if(NOT _smoke_result EQUAL 0)
+    message(FATAL_ERROR "FFmpeg package LGPL smoke failed (${_smoke_result})")
+  endif()
+elseif(MEDIA_RUNTIME_DEPS)
+  string(REPLACE "|" ";" _runtime_dependencies "${MEDIA_RUNTIME_DEPS}")
+  set(_verify_stage "${AOIDOS_SDK_OUT}/runtime-check/${MEDIA_COMPONENT}/${AOIDOS_SDK_TARGET}")
+  file(REMOVE_RECURSE "${_verify_stage}")
+  file(MAKE_DIRECTORY "${_verify_stage}")
+  file(COPY "${MEDIA_STAGE}/" DESTINATION "${_verify_stage}")
+  foreach(_dependency IN LISTS _runtime_dependencies)
+    set(_dependency_prefix "${AOIDOS_SDK_OUT}/media/${AOIDOS_SDK_TARGET}/components/${_dependency}/install")
+    if(NOT EXISTS "${_dependency_prefix}")
+      message(FATAL_ERROR "Runtime check needs ${_dependency} install prefix")
+    endif()
+    file(COPY "${_dependency_prefix}/" DESTINATION "${_verify_stage}")
+  endforeach()
+  aoidos_sdk_relocate("${_verify_stage}")
+  aoidos_sdk_verify_runtime("${_verify_stage}")
+endif()

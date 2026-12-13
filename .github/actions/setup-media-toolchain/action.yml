@@ -38,21 +38,22 @@ runs:
         if (-not (Test-Tool ninja.exe)) { $packages += 'ninja' }
         if (-not (Test-Tool nasm.exe '-v' '2.14')) { $packages += 'nasm' }
         if (-not (Test-Tool pkg-config.exe)) { $packages += 'pkgconfiglite' }
+        if (-not (Test-Tool meson.exe '--version' '0.64')) { $packages += 'meson' }
         if ($packages.Count) {
           choco upgrade -y @packages
           if ($LASTEXITCODE -ne 0) { throw 'Chocolatey media dependency installation failed.' }
         }
 
-        if (-not (Test-Tool meson.exe '--version' '0.64')) {
-          $mesonBin = uv tool dir --bin
-          if ($LASTEXITCODE -ne 0 -or -not $mesonBin) { throw 'uv did not report its tool directory.' }
-          if (-not (Test-Tool (Join-Path $mesonBin 'meson.exe') '--version' '0.64')) {
-            uv tool install --upgrade meson
-            if ($LASTEXITCODE -ne 0) { throw 'Meson installation failed.' }
-          }
+        if ($packages -contains 'meson' -and -not (Test-Tool meson.exe '--version' '0.64')) {
+          $mesonBin = Join-Path $env:ProgramFiles 'Meson'
           $env:Path = "$mesonBin;$env:Path"
-          $mesonBin >> $env:GITHUB_PATH
         }
+
+        $meson = Get-Command meson.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+        Split-Path -Parent $meson.Source >> $env:GITHUB_PATH
+        "AOIDOS_SDK_MESON=$($meson.Source)" >> $env:GITHUB_ENV
+        & cmake -E env $meson.Source --version
+        if ($LASTEXITCODE -ne 0) { throw 'CMake could not launch the selected Meson executable.' }
 
         $msysBin = 'C:\msys64\usr\bin'
         $make = Join-Path $msysBin 'make.exe'

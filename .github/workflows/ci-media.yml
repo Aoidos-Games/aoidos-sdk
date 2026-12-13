@@ -1,0 +1,64 @@
+name: CI media
+
+on:
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "cmake/sdk/archive.cmake"
+      - "cmake/sdk/checkout.cmake"
+      - "cmake/sdk/common.cmake"
+      - "cmake/sdk/ffmpeg-build.cmake"
+      - "cmake/sdk/ffmpeg-smoke/**"
+      - "cmake/sdk/finish-dav1d.cmake"
+      - "cmake/sdk/manifest.cmake"
+      - "cmake/sdk/media.cmake"
+      - "cmake/sdk/media-smoke/**"
+      - "cmake/sdk/package.cmake"
+      - "cmake/sdk/platform.cmake"
+      - "cmake/sdk/relocate-media-pkgconfig.cmake"
+      - "cmake/sdk/stage-media*.cmake"
+      - "manifests/upstream.json"
+      - "media-bridge/**"
+      - "THIRD_PARTY_LICENSES/**"
+      - ".github/actions/setup-linux-packages/**"
+      - ".github/actions/setup-media-toolchain/**"
+      - ".github/workflows/ci-media.yml"
+      - ".github/workflows/ci-native-build.yml"
+  push:
+    branches: [main]
+    paths:
+      - "CMakeLists.txt"
+      - "cmake/sdk/archive.cmake"
+      - "cmake/sdk/checkout.cmake"
+      - "cmake/sdk/common.cmake"
+      - "cmake/sdk/ffmpeg-build.cmake"
+      - "cmake/sdk/ffmpeg-smoke/**"
+      - "cmake/sdk/finish-dav1d.cmake"
+      - "cmake/sdk/manifest.cmake"
+      - "cmake/sdk/media.cmake"
+      - "cmake/sdk/media-smoke/**"
+      - "cmake/sdk/package.cmake"
+      - "cmake/sdk/platform.cmake"
+      - "cmake/sdk/relocate-media-pkgconfig.cmake"
+      - "cmake/sdk/stage-media*.cmake"
+      - "manifests/upstream.json"
+      - "media-bridge/**"
+      - "THIRD_PARTY_LICENSES/**"
+      - ".github/actions/setup-linux-packages/**"
+      - ".github/actions/setup-media-toolchain/**"
+      - ".github/workflows/ci-media.yml"
+      - ".github/workflows/ci-native-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-media-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id) || format('automatic-{0}', github.ref) }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci-native-build.yml
+    with:
+      scope: media

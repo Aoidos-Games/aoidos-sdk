@@ -32,3 +32,5 @@
 | 008 | [ASR Worker 可选语音活动检测](task/008-asr-vad-mode.md) | `implemented` | 003、006 | 每进程 VAD 设置、握手确认与 SDK v1.0.0 发布验收 |
 | 009 | [媒体定位时间轴与音视频片尾完整性](task/009-media-timeline-and-track-eof.md) | `implemented` | 001、006 | 归一化媒体 PTS 与定位目标，双轨片尾解码 |
 | 010 | [Windows 推理 Worker 支持 Unicode 路径](task/010-windows-worker-unicode-paths.md) | `implemented` | 003、008 | Windows Unicode 模型路径、VAD 权重和动态后端加载 |
+| 011 | [ASR 握手延迟加载动态后端](task/011-asr-lazy-backend-loading.md) | `implemented` | 008 | ASR 握手与后端探测解耦，恢复 SDK v1.0.0 发布 |
+| 012 | [CMake 组件构建与统一版本发布](task/012-cmake-component-release.md) | `implemented` | 004、011 | 独立依赖归档、共享 Release 与 v1.0.0 发布验收 |
