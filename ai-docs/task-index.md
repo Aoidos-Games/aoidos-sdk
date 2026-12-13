@@ -35,3 +35,4 @@
 | 011 | [ASR 握手延迟加载动态后端](task/011-asr-lazy-backend-loading.md) | `implemented` | 008 | ASR 握手与后端探测解耦，恢复 SDK v1.0.0 发布 |
 | 012 | [CMake 组件构建与统一版本发布](task/012-cmake-component-release.md) | `implemented` | 004、011 | 独立依赖归档、共享 Release 与 v1.0.0 发布验收 |
 | 013 | [CUDA 独立归档的外部运行时校验](task/013-cuda-runtime-validation.md) | `implemented` | 012 | 修复 CUDA 运行时依赖误判，基础发布独立于 CUDA 构建 |
+| 014 | [统一委派职责与独立评审条件](task/014-review-routing.md) | `done` | 无 | 区分验证与评审，明确子代理权限和豁免依据 |
