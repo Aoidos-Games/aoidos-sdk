@@ -84,6 +84,10 @@ if release="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")"; then
   upload_assets "${files[@]}"
   exit "$upload_status"
 else
+  if [[ "$component" == ggml-cuda ]]; then
+    echo "CUDA requires the existing base SDK Release $tag."
+    exit 1
+  fi
   cmake -DDIST="$PWD/dist" -DOUTPUT="$metadata" -P cmake/sdk/manifest.cmake
   gh release create "$tag" "${packages[@]}" "${files[@]}" "${tag_option[@]}" \
     --title "aoidos-sdk $tag" --generate-notes

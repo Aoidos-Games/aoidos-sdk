@@ -9,15 +9,11 @@ on:
         description: 要构建并发布的组件
         type: choice
         default: all
-        options: [all, ffmpeg, dav1d, libass, harfbuzz, freetype, fribidi, media-bridge, whisper-cpp, llama-cpp, silero-vad, ggml, ggml-cuda, asr-worker, llm-worker]
+        options: [all, ffmpeg, dav1d, libass, harfbuzz, freetype, fribidi, media-bridge, whisper-cpp, llama-cpp, silero-vad, ggml, asr-worker, llm-worker]
       source_tag:
         description: 从指定标签重建，留空时优先使用当前版本的已有标签
         type: string
         default: ""
-      include_cuda:
-        description: 构建 all 时额外发布 Linux CUDA 插件
-        type: boolean
-        default: false
       publish_release:
         description: 将通过验收的组件上传到版本 Release
         type: boolean
@@ -44,7 +40,6 @@ jobs:
         id: release
         env:
           COMPONENT: ${{ inputs.component || 'all' }}
-          INCLUDE_CUDA: ${{ inputs.include_cuda || false }}
           REQUESTED_TAG: ${{ inputs.source_tag }}
           PUBLISH: ${{ inputs.publish_release || false }}
         run: |
@@ -65,10 +60,11 @@ jobs:
           fi
           cmake -P cmake/sdk/check-compliance.cmake
           cmake -P cmake/sdk/test-manifest.cmake
-          components="$(jq -ce --arg component "$COMPONENT" --arg cuda "$INCLUDE_CUDA" '
+          cmake -P cmake/sdk/test-runtime.cmake
+          components="$(jq -ce --arg component "$COMPONENT" '
             if $component == "all" then
-              [.packages[] | select(. != "ggml-cuda" or $cuda == "true")]
-            elif .packages | index($component) then [$component]
+              [.packages[] | select(. != "ggml-cuda")]
+            elif $component != "ggml-cuda" and (.packages | index($component)) then [$component]
             else error("Unknown SDK package " + $component)
             end' "$manifest")"
           {
@@ -92,7 +88,7 @@ jobs:
   publish:
     name: Publish SDK (${{ matrix.component }})
     needs: [prepare, components]
-    if: ${{ github.event_name == 'push' || inputs.publish_release }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.publish_release) && needs.prepare.result == 'success' && needs.components.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -122,7 +118,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SDK_TAG: ${{ needs.prepare.outputs.tag }}
-          REQUIRE_CUDA: ${{ inputs.include_cuda || false }}
+          REQUIRE_CUDA: "false"
         run: |
           release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$SDK_TAG" --jq .id)"
           bash .github/release/asset-index.sh "$release_id" > "$RUNNER_TEMP/sdk-assets.json"

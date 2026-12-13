@@ -151,6 +151,26 @@ function(aoidos_sdk_relocate stage)
   endforeach()
 endfunction()
 
+# CUDA 插件依赖配套 GGML 包和由消费端提供的 CUDA 驱动及运行时。
+function(aoidos_sdk_unresolved_linux_dependencies out binary ldd_output)
+  get_filename_component(name "${binary}" NAME)
+  string(REGEX MATCHALL "[^ \t\r\n]+[ \t]+=>[ \t]+not found" missing "${ldd_output}")
+  set(unresolved)
+  foreach(entry IN LISTS missing)
+    string(REGEX REPLACE "[ \t]+=>[ \t]+not found$" "" dependency "${entry}")
+    string(TOLOWER "${dependency}" dependency_lower)
+    if(name MATCHES "^libggml-cuda[.]so([.][0-9]+)*$"
+       AND dependency_lower MATCHES
+           "^lib(ggml-(base|cpu)|cuda|cudart|cublas(lt)?|nvrtc|nvjitlink|nvfatbin|nvtoolsext)[.]so([.][0-9]+)*$")
+      continue()
+    endif()
+    list(APPEND unresolved "${dependency}")
+  endforeach()
+  set("${out}"
+      "${unresolved}"
+      PARENT_SCOPE)
+endfunction()
+
 function(aoidos_sdk_verify_runtime stage)
   file(
     GLOB_RECURSE files
@@ -163,14 +183,11 @@ function(aoidos_sdk_verify_runtime stage)
     endif()
     if(AOIDOS_SDK_TARGET STREQUAL "linux-x64")
       execute_process(COMMAND ldd "${binary}" OUTPUT_VARIABLE output COMMAND_ERROR_IS_FATAL ANY)
-      string(REGEX MATCHALL "[^ \n]+ => not found" missing "${output}")
-      get_filename_component(name "${binary}" NAME)
-      foreach(dependency IN LISTS missing)
-        if(name MATCHES "^libggml-cuda" AND dependency MATCHES "^lib(cu|nv|ggml)")
-          continue()
-        endif()
-        message(FATAL_ERROR "${binary} 缺少动态依赖 ${dependency}")
-      endforeach()
+      aoidos_sdk_unresolved_linux_dependencies(missing "${binary}" "${output}")
+      if(missing)
+        string(JOIN ", " dependencies ${missing})
+        message(FATAL_ERROR "${binary} 缺少动态依赖 ${dependencies}")
+      endif()
       execute_process(COMMAND readelf -d "${binary}" OUTPUT_VARIABLE metadata COMMAND_ERROR_IS_FATAL ANY)
     elseif(AOIDOS_SDK_TARGET STREQUAL "macos-arm64")
       execute_process(COMMAND otool -L "${binary}" OUTPUT_VARIABLE output COMMAND_ERROR_IS_FATAL ANY)

@@ -1,0 +1,138 @@
+name: Release CUDA
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: 从指定 SDK 标签构建；留空时优先使用当前版本的已有标签
+        type: string
+        default: ""
+      publish_release:
+        description: 验证已有的完整 SDK Release 后发布 CUDA 插件
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Resolve and validate SDK Release
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      source_ref: ${{ steps.release.outputs.source_ref }}
+      base_release_verified: ${{ steps.release.outputs.base_release_verified }}
+    steps:
+      - name: Checkout SDK source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_tag != '' && format('refs/tags/{0}', inputs.source_tag) || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve source and verify base Release before publication
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.source_tag }}
+          PUBLISH: ${{ inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          manifest=manifests/upstream.json
+          tag="v$(jq -er '.sdk_version' "$manifest")"
+          if [[ -n "$REQUESTED_TAG" ]]; then
+            test "$tag" = "$REQUESTED_TAG"
+          elif git show-ref --verify --quiet "refs/tags/$tag"; then
+            git switch --detach "refs/tags/$tag"
+            test "$tag" = "v$(jq -er '.sdk_version' "$manifest")"
+          fi
+
+          if [[ "$PUBLISH" == true ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+              echo "Publish from main or the matching SDK tag $tag."
+              exit 1
+            fi
+            if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+              echo "Cannot publish CUDA without the existing base SDK tag $tag."
+              exit 1
+            fi
+            tag_sha="$(git rev-list -n 1 "refs/tags/$tag")"
+            source_sha="$(git rev-parse HEAD)"
+            if [[ "$source_sha" != "$tag_sha" ]]; then
+              echo "Checked-out source $source_sha does not match SDK tag $tag ($tag_sha)."
+              exit 1
+            fi
+
+            release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .id)"
+            mkdir -p "$RUNNER_TEMP/sdk-base-release"
+            bash .github/release/asset-index.sh "$release_id" > "$RUNNER_TEMP/sdk-base-assets.json"
+            cmake -DASSET_INDEX="$RUNNER_TEMP/sdk-base-assets.json" \
+              -DOUTPUT="$RUNNER_TEMP/sdk-base-release/check" \
+              -DCOMPLETE_RELEASE=ON -DREQUIRE_CUDA=OFF -P cmake/sdk/manifest.cmake
+            gh release download "$tag" --pattern manifest.json --pattern SHA256SUMS \
+              --dir "$RUNNER_TEMP/sdk-base-release/published"
+            cmp "$RUNNER_TEMP/sdk-base-release/check/manifest.json" \
+              "$RUNNER_TEMP/sdk-base-release/published/manifest.json"
+            cmp "$RUNNER_TEMP/sdk-base-release/check/SHA256SUMS" \
+              "$RUNNER_TEMP/sdk-base-release/published/SHA256SUMS"
+            base_release_verified=true
+          else
+            cmake -P cmake/sdk/check-compliance.cmake
+            cmake -P cmake/sdk/test-manifest.cmake
+            cmake -P cmake/sdk/test-runtime.cmake
+            base_release_verified=false
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "source_ref=$(git rev-parse HEAD)"
+            echo "base_release_verified=$base_release_verified"
+          } >> "$GITHUB_OUTPUT"
+
+  build-cuda:
+    name: Build Linux CUDA plugin
+    needs: prepare
+    uses: ./.github/workflows/build-sdk-component.yml
+    with:
+      component: ggml-cuda
+      source_ref: ${{ needs.prepare.outputs.source_ref }}
+
+  publish-cuda:
+    name: Publish CUDA plugin to existing SDK Release
+    needs: [prepare, build-cuda]
+    if: ${{ !cancelled() && inputs.publish_release && needs.prepare.outputs.base_release_verified == 'true' && needs.build-cuda.result == 'success' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-sdk-component.yml
+    with:
+      component: ggml-cuda
+      tag: ${{ needs.prepare.outputs.tag }}
+      source_ref: ${{ needs.prepare.outputs.source_ref }}
+
+  verify-cuda:
+    name: Verify CUDA archive in SDK Release
+    needs: [prepare, publish-cuda]
+    if: ${{ !cancelled() && inputs.publish_release && needs.prepare.outputs.base_release_verified == 'true' && needs.publish-cuda.result == 'success' }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: aoidos-sdk-release-${{ needs.prepare.outputs.tag }}
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
+          persist-credentials: false
+      - name: Verify complete SDK assets and published metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$SDK_TAG" --jq .id)"
+          bash .github/release/asset-index.sh "$release_id" > "$RUNNER_TEMP/sdk-assets.json"
+          cmake -DASSET_INDEX="$RUNNER_TEMP/sdk-assets.json" -DOUTPUT="$RUNNER_TEMP/sdk-check" \
+            -DCOMPLETE_RELEASE=ON -DREQUIRE_CUDA=ON -P cmake/sdk/manifest.cmake
+          gh release download "$SDK_TAG" --pattern manifest.json --pattern SHA256SUMS \
+            --dir "$RUNNER_TEMP/sdk-published"
+          cmp "$RUNNER_TEMP/sdk-check/manifest.json" "$RUNNER_TEMP/sdk-published/manifest.json"
+          cmp "$RUNNER_TEMP/sdk-check/SHA256SUMS" "$RUNNER_TEMP/sdk-published/SHA256SUMS"

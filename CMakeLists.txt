@@ -26,6 +26,7 @@ add_custom_target(
   sdk-check
   COMMAND "${CMAKE_COMMAND}" -P "${AOIDOS_SDK_ROOT}/cmake/sdk/check-compliance.cmake"
   COMMAND "${CMAKE_COMMAND}" -P "${AOIDOS_SDK_ROOT}/cmake/sdk/test-manifest.cmake"
+  COMMAND "${CMAKE_COMMAND}" -P "${AOIDOS_SDK_ROOT}/cmake/sdk/test-runtime.cmake"
   WORKING_DIRECTORY "${AOIDOS_SDK_ROOT}"
   VERBATIM)
 
