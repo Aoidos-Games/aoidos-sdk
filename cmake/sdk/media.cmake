@@ -4,6 +4,10 @@ include("${AOIDOS_SDK_ROOT}/cmake/sdk/common.cmake")
 
 set(_media_root "${AOIDOS_SDK_OUT}/media/${AOIDOS_SDK_TARGET}")
 set(_media_stage_root "${AOIDOS_SDK_OUT}/stages/media/${AOIDOS_SDK_TARGET}")
+set(_media_meson_command meson)
+if(DEFINED ENV{AOIDOS_SDK_MESON})
+  set(_media_meson_command "$ENV{AOIDOS_SDK_MESON}")
+endif()
 set(_media_jobs "${CMAKE_HOST_SYSTEM_INFORMATION_PROCESSOR_COUNT}")
 if(NOT _media_jobs OR _media_jobs LESS 1)
   set(_media_jobs 4)
@@ -55,10 +59,11 @@ function(_media_meson name source install options source_target)
     UPDATE_COMMAND ""
     PATCH_COMMAND ""
     CONFIGURE_COMMAND
-      "${CMAKE_COMMAND}" -E env ${_env} "PKG_CONFIG_PATH=${_pkg_path}" meson setup <BINARY_DIR> <SOURCE_DIR>
-      "--prefix=${install}" --buildtype=release --default-library=shared --libdir=lib ${_args}
-    BUILD_COMMAND "${CMAKE_COMMAND}" -E env ${_env} meson compile -C <BINARY_DIR> -j "${_media_jobs}"
-    INSTALL_COMMAND "${CMAKE_COMMAND}" -E env ${_env} meson install -C <BINARY_DIR>
+      "${CMAKE_COMMAND}" -E env ${_env} "PKG_CONFIG_PATH=${_pkg_path}" "${_media_meson_command}" setup <BINARY_DIR>
+      <SOURCE_DIR> "--prefix=${install}" --buildtype=release --default-library=shared --libdir=lib ${_args}
+    BUILD_COMMAND "${CMAKE_COMMAND}" -E env ${_env} "${_media_meson_command}" compile -C <BINARY_DIR> -j
+                  "${_media_jobs}"
+    INSTALL_COMMAND "${CMAKE_COMMAND}" -E env ${_env} "${_media_meson_command}" install -C <BINARY_DIR>
     USES_TERMINAL_CONFIGURE TRUE
     USES_TERMINAL_BUILD TRUE)
 endfunction()
@@ -112,11 +117,12 @@ ExternalProject_Add(
   UPDATE_COMMAND ""
   PATCH_COMMAND ""
   CONFIGURE_COMMAND
-    "${CMAKE_COMMAND}" -E env ${_media_deployment_environment} meson setup <BINARY_DIR> <SOURCE_DIR>
+    "${CMAKE_COMMAND}" -E env ${_media_deployment_environment} "${_media_meson_command}" setup <BINARY_DIR> <SOURCE_DIR>
     "--prefix=${_dav1d_install}" --buildtype=release --default-library=static --libdir=lib ${_dav1d_meson_args}
-  BUILD_COMMAND "${CMAKE_COMMAND}" -E env ${_media_deployment_environment} meson compile -C <BINARY_DIR> -j
-                "${_media_jobs}"
-  INSTALL_COMMAND "${CMAKE_COMMAND}" -E env ${_media_deployment_environment} meson install -C <BINARY_DIR>
+  BUILD_COMMAND "${CMAKE_COMMAND}" -E env ${_media_deployment_environment} "${_media_meson_command}" compile -C
+                <BINARY_DIR> -j "${_media_jobs}"
+  INSTALL_COMMAND "${CMAKE_COMMAND}" -E env ${_media_deployment_environment} "${_media_meson_command}" install -C
+                  <BINARY_DIR>
   COMMAND "${CMAKE_COMMAND}" "-DDAV1D_INSTALL=${_dav1d_install}" -P "${CMAKE_CURRENT_LIST_DIR}/finish-dav1d.cmake"
   USES_TERMINAL_CONFIGURE TRUE
   USES_TERMINAL_BUILD TRUE)

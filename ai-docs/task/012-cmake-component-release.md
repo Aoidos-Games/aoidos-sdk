@@ -19,5 +19,6 @@
 - [x] 模拟首发后再次上传两个组件，验证同名替换后的资产摘要。
 - [x] Linux 独立 GGML 从锁定子项目完成归档，构建日志不含 llama.cpp 引擎编译。
 - [x] GPT-6.3 Astra High 独立终审。复核 Windows 构建路径和 Unicode 冒烟、macOS 部署目标、GPU 模块门禁以及归档元数据。
+- [x] macOS PR 作业通过 ASR 新握手验证。Windows 媒体首次运行定位到 Meson 路径传递问题，已在工具链动作中导出实际可执行文件路径。[PR #18](https://github.com/Aoidos-Games/aoidos-sdk/pull/18)
 - [ ] Linux 原生构建通过，三平台 PR 检查和独立评审通过。
 - [ ] 完成合并并发布 v1.0.0，验收 Release 组件矩阵与摘要。

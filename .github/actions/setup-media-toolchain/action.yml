@@ -47,8 +47,13 @@ runs:
         if ($packages -contains 'meson' -and -not (Test-Tool meson.exe '--version' '0.64')) {
           $mesonBin = Join-Path $env:ProgramFiles 'Meson'
           $env:Path = "$mesonBin;$env:Path"
-          $mesonBin >> $env:GITHUB_PATH
         }
+
+        $meson = Get-Command meson.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+        Split-Path -Parent $meson.Source >> $env:GITHUB_PATH
+        "AOIDOS_SDK_MESON=$($meson.Source)" >> $env:GITHUB_ENV
+        & cmake -E env $meson.Source --version
+        if ($LASTEXITCODE -ne 0) { throw 'CMake could not launch the selected Meson executable.' }
 
         $msysBin = 'C:\msys64\usr\bin'
         $make = Join-Path $msysBin 'make.exe'
