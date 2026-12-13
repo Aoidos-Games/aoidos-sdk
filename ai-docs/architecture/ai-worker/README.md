@@ -40,4 +40,4 @@ LLM Worker 接受 `--model` 和 `--gpu-layers`。`TranslateBatch` 接收带 `sou
 
 Windows Worker 从 Unicode 命令行读取模型路径。模型、自动发现的 VAD 权重及动态后端路径按各推理引擎约定传入 UTF-8。锁定的 Whisper Windows 模型加载器仍受上游字符转换限制，实际路径兼容性见[任务 010](../../task/010-windows-worker-unicode-paths.md)。
 
-`ControlHello` 的 `inference` 表示当前进程已配置真实推理。模型在首条业务请求时加载，错误通过 `Error` 帧返回。`CancelJob` 在空闲时可接收，宿主可终止正在处理同步请求的进程以抢占，并按代际过滤旧结果。GPU 后端安装和强制 CPU 选项见[动态后端加载](#动态后端加载ggml_backend_dl)。
+`ControlHello` 的 `inference` 表示当前进程已配置真实推理。模型在首条业务请求时加载，错误通过 `Error` 帧返回。ASR 的动态后端探测也在首条有效音频请求时执行。`CancelJob` 在空闲时可接收，宿主可终止正在处理同步请求的进程以抢占，并按代际过滤旧结果。GPU 后端安装和强制 CPU 选项见[动态后端加载](#动态后端加载ggml_backend_dl)。

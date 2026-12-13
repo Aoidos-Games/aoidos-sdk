@@ -1,16 +1,17 @@
 # 持续集成与发布流
 
-| 工作流 / 触发 | 目标矩阵与职责 |
+| 工作流 | 触发和职责 |
 | --- | --- |
-| `ci.yml`（PR、主分支推送） | 顶层 `paths-ignore` 跳过纯 Markdown 与根目录 `LICENSE`。通过 `uv` 运行脚本静态检查、上游清单与 LGPL 许可合规门禁、`generate-manifest.py --self-test` 清单生成自测，以及后续受变更模块的构建与冒烟验证。 |
-| `release.yml`（版本标签或手动受控触发） | 在 `win-x64`、`linux-x64`、`macos-arm64` 矩阵并行构建 `media`（LGPL FFmpeg + ISC `libass`）、`ggml`、`asr-worker`、`llm-worker` 与按需启用的 `ggml-cuda`。汇总作业验收全部基础归档，再生成 `manifest.json`（含 `abi_major`）与 `SHA256SUMS`，附带 `THIRD_PARTY_LICENSES/` 后发布至 GitHub Release。 |
+| `ci.yml` | 检查 CMake 格式、许可和发布清单 |
+| `ci-media.yml`、`ci-asr.yml`、`ci-llm.yml`、`ci-ggml.yml` | 监听各自的构建和源码路径，可独立手动触发，在三平台验证对应组件 |
+| `release.yml` | 版本标签推送或手动触发。读取锁定清单并调用所选组件的构建与发布作业 |
+| `build-sdk-component.yml` | 在各自独立的矩阵中构建一个组件。归档校验通过后上传该组件的 Actions 产物 |
+| `release-sdk-component.yml` | 从已核验的源提交构建组件，将该组件各平台的归档加入共享版本 Release |
 
-- 矩阵作业关闭 `fail-fast`，以便单次运行暴露全部平台问题。
-- 所有构建作业在上传前必须通过[许可合规规范](licensing-compliance.md)中的 LGPL 与动态库依赖检查。
-- Workflow 默认最小权限，仅发布汇总作业在打标签发布时授予写入 Release 权限。安全问题报告见 [SECURITY.md](../../SECURITY.md)。
+手动发布在 `main` 上运行 `Release SDK`，选择 `component` 并启用 `publish_release`。已有版本标签是复建的源提交。若该版本尚无标签，首次发布以构建提交创建标签，例如 `v1.0.0`。所有组件均使用标题 `aoidos-sdk v1.0.0` 的同一 Release。再次发布同一组件时替换同名资产，然后以 GitHub 上的归档摘要重建 `manifest.json` 和 `SHA256SUMS`。
 
-Linux Worker 的 PR 和发布构建共用同一 GCC/ccache 命名空间。构建配置变化时先尝试恢复同平台对象缓存，再由 ccache 根据实际输入判定命中。Windows 使用 uv 依赖缓存，Worker 的编译走直接 MSVC 路径。
+各 CI 工作流使用独立的并发组，手动触发拥有各自的运行组。公共构建和锁定清单变更触发受影响的矩阵。ASR 和 LLM 各自在一个 CMake 构建目录内复用引擎安装树，单独验证 GGML 时只编译锁定的 GGML 子项目。
 
-PR 与发布复用 Ubuntu APT 和 Windows/macOS 媒体工具链。Ubuntu 依赖按媒体和 Worker 清单加载，仅解析发行版签名源。缓存键含清单与实际解析的归档文件名、大小和摘要。发布合并两组依赖，并用同一安装入口。Windows 与 macOS 已满足构建要求的工具可直接使用。
+构建作业可以并发，每个 SDK 版本的上传作业队列串行执行。单组件发布只依赖该组件的适用平台验收。选择 `all` 时，在全部组件构建成功后开始上传，最后校验完整三平台矩阵和 Release 清单。CUDA 只构建 Linux，手动选择 `ggml-cuda` 或为 `all` 开启 `include_cuda` 即可发布。
 
-PR 按改动选择媒体或 Worker 矩阵。公共配置或无法确认变更范围时执行两组检查。独立 GGML 构建逻辑变更时，与 Worker 复用工具链，在其矩阵编译 GGML 归档。手动 CI 可选媒体、Worker、GGML 或静态检查。main 与正式发布保留各自的完整验收。
+顶层工作流仅给发布作业写入权限。构建、归档及分发遵守[许可合规规范](licensing-compliance.md)。Linux 使用发行版签名 APT 源，媒体配置使用 Clang，Worker 与引擎编译可启用 GCC/ccache。Windows 媒体配置使用 clang-cl，GGML 与 Worker 使用 x64 MSVC。macOS 使用 Xcode 工具链。

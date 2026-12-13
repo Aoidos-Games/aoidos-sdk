@@ -6,15 +6,15 @@
 
 | 组件 | 所属产物包 | 许可证（SPDX） | 链接方式 | 上游仓库 |
 | --- | --- | --- | --- | --- |
-| `ffmpeg` | `media` | `LGPL-2.1-or-later` | 动态库（`.dll` / `.so` / `.dylib`） | <https://github.com/FFmpeg/FFmpeg> |
-| `dav1d` | `media` | `BSD-2-Clause` | 静态并入 FFmpeg 动态 `libavcodec` | <https://github.com/videolan/dav1d> |
-| `libass` | `media` | `ISC` | 动态库 | <https://github.com/libass/libass> |
-| `harfbuzz` | `media` | `MIT` | 动态库 | <https://github.com/harfbuzz/harfbuzz> |
-| `freetype` | `media` | `FTL` | 动态库 | <https://gitlab.freedesktop.org/freetype/freetype> |
-| `fribidi` | `media` | `LGPL-2.1-or-later` | 动态库 | <https://github.com/fribidi/fribidi> |
-| `whisper.cpp` | `asr-worker` / `ggml` | `MIT` | 动态加载 `ggml` 后端 | <https://github.com/ggml-org/whisper.cpp> |
-| `llama.cpp` | `llm-worker` / `ggml` | `MIT` | 动态加载 `ggml` 后端 | <https://github.com/ggml-org/llama.cpp> |
-| `silero-vad` | `asr-worker` | `MIT` | 运行时模型资产 | <https://github.com/snakers4/silero-vad> |
+| `ffmpeg` | `ffmpeg` | `LGPL-2.1-or-later` | 动态库（`.dll` / `.so` / `.dylib`） | <https://github.com/FFmpeg/FFmpeg> |
+| `dav1d` | `dav1d`、`ffmpeg` | `BSD-2-Clause` | 静态并入 FFmpeg 动态 `libavcodec` | <https://github.com/videolan/dav1d> |
+| `libass` | `libass` | `ISC` | 动态库 | <https://github.com/libass/libass> |
+| `harfbuzz` | `harfbuzz` | `MIT` | 动态库 | <https://github.com/harfbuzz/harfbuzz> |
+| `freetype` | `freetype` | `FTL` | 动态库 | <https://gitlab.freedesktop.org/freetype/freetype> |
+| `fribidi` | `fribidi` | `LGPL-2.1-or-later` | 动态库 | <https://github.com/fribidi/fribidi> |
+| `whisper.cpp` | `whisper-cpp` | `MIT` | 动态加载 `ggml` 后端 | <https://github.com/ggml-org/whisper.cpp> |
+| `llama.cpp` | `llama-cpp`、`ggml`、`ggml-cuda` | `MIT` | 动态加载 `ggml` 后端 | <https://github.com/ggml-org/llama.cpp> |
+| `silero-vad` | `silero-vad` | `MIT` | 运行时模型资产 | <https://github.com/snakers4/silero-vad> |
 
 ## 合规与分发义务
 

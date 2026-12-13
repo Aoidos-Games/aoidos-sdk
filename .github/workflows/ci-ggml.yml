@@ -1,0 +1,54 @@
+name: CI GGML
+
+on:
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "cmake/sdk/archive.cmake"
+      - "cmake/sdk/checkout.cmake"
+      - "cmake/sdk/common.cmake"
+      - "cmake/sdk/manifest.cmake"
+      - "cmake/sdk/ggml-project/**"
+      - "cmake/sdk/package.cmake"
+      - "cmake/sdk/platform.cmake"
+      - "cmake/sdk/workers.cmake"
+      - "manifests/upstream.json"
+      - "workers/common/ggml.cmake"
+      - "THIRD_PARTY_LICENSES/**"
+      - ".github/actions/setup-linux-packages/**"
+      - ".github/actions/setup-windows-vulkan/**"
+      - ".github/workflows/ci-ggml.yml"
+      - ".github/workflows/ci-native-build.yml"
+  push:
+    branches: [main]
+    paths:
+      - "CMakeLists.txt"
+      - "cmake/sdk/archive.cmake"
+      - "cmake/sdk/checkout.cmake"
+      - "cmake/sdk/common.cmake"
+      - "cmake/sdk/manifest.cmake"
+      - "cmake/sdk/ggml-project/**"
+      - "cmake/sdk/package.cmake"
+      - "cmake/sdk/platform.cmake"
+      - "cmake/sdk/workers.cmake"
+      - "manifests/upstream.json"
+      - "workers/common/ggml.cmake"
+      - "THIRD_PARTY_LICENSES/**"
+      - ".github/actions/setup-linux-packages/**"
+      - ".github/actions/setup-windows-vulkan/**"
+      - ".github/workflows/ci-ggml.yml"
+      - ".github/workflows/ci-native-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-ggml-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id) || format('automatic-{0}', github.ref) }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci-native-build.yml
+    with:
+      scope: ggml

@@ -1,12 +1,18 @@
 cmake_minimum_required(VERSION 3.24)
 include("../common/sdk-version.cmake")
-project(aoidos_llm_worker VERSION "${AOIDOS_SDK_VERSION}" LANGUAGES CXX)
+project(
+  aoidos_llm_worker
+  VERSION "${AOIDOS_SDK_VERSION}"
+  LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(AOIDOS_ENABLE_LLAMA "启用 llama.cpp 推理引擎链接（需提供 LLAMA_SRC_DIR）" OFF)
+option(AOIDOS_ENABLE_LLAMA "链接独立安装的 llama.cpp 推理引擎" OFF)
+set(AOIDOS_LLAMA_PREFIX
+    ""
+    CACHE PATH "已安装 llama-cpp 组件的根目录")
 
 add_executable(aoidos-llm-worker src/main.cpp)
 target_compile_definitions(aoidos-llm-worker PRIVATE AOIDOS_SDK_VERSION="${AOIDOS_SDK_VERSION}")
@@ -14,25 +20,36 @@ target_include_directories(aoidos-llm-worker PRIVATE "${CMAKE_CURRENT_SOURCE_DIR
 target_compile_options(aoidos-llm-worker PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
 if(AOIDOS_ENABLE_LLAMA)
-  if(NOT DEFINED LLAMA_SRC_DIR OR NOT EXISTS "${LLAMA_SRC_DIR}/CMakeLists.txt")
-    message(FATAL_ERROR "开启 AOIDOS_ENABLE_LLAMA 时必须通过 -DLLAMA_SRC_DIR 指定 llama.cpp 源码目录")
+  if(NOT IS_DIRECTORY "${AOIDOS_LLAMA_PREFIX}/lib/cmake/llama")
+    message(FATAL_ERROR "必须提供独立安装树 AOIDOS_LLAMA_PREFIX，缺少 llama CMake package")
   endif()
-  set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
-  set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
-  set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
-  set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-  set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-  set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
-  set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
-  set(LLAMA_BUILD_APP OFF CACHE BOOL "" FORCE)
-  set(LLAMA_BUILD_MTMD OFF CACHE BOOL "" FORCE)
-  set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
-  set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
-  # 上游 b13146 的模板代码依赖 C++17 UTF-8 字面量语义。
-  set(CMAKE_CXX_STANDARD 17)
-  add_subdirectory("${LLAMA_SRC_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/llama-cpp")
+  set(LLAMA_LIB_DIR "${AOIDOS_LLAMA_PREFIX}/lib")
+  set(ggml_DIR "${AOIDOS_LLAMA_PREFIX}/lib/cmake/ggml")
+  find_package(llama CONFIG REQUIRED PATHS "${AOIDOS_LLAMA_PREFIX}/lib/cmake/llama" NO_DEFAULT_PATH)
+  get_target_property(_ggml_imported ggml::ggml IMPORTED_LOCATION)
+  if(NOT _ggml_imported)
+    get_target_property(_ggml_imported ggml::ggml IMPORTED_LOCATION_RELEASE)
+  endif()
+  cmake_path(IS_PREFIX AOIDOS_LLAMA_PREFIX "${_ggml_imported}" NORMALIZE _ggml_in_prefix)
+  if(NOT _ggml_in_prefix)
+    message(FATAL_ERROR "llama 解析到了安装树以外的 GGML：${_ggml_imported}")
+  endif()
   target_link_libraries(aoidos-llm-worker PRIVATE llama)
   target_compile_definitions(aoidos-llm-worker PRIVATE AOIDOS_WITH_LLAMA=1)
+endif()
+
+if(AOIDOS_WORKER_RUNTIME_DIRS)
+  add_executable(aoidos-worker-smoke-frames "../common/worker-smoke-frames.cpp")
+  add_custom_target(
+    aoidos-worker-smoke ALL
+    COMMAND
+      ${CMAKE_COMMAND} "-DAOIDOS_WORKER=$<TARGET_FILE:aoidos-llm-worker>" "-DAOIDOS_WORKER_KIND=llm"
+      "-DAOIDOS_WORKER_VERSION=${AOIDOS_SDK_VERSION}" "-DAOIDOS_WORKER_RUNTIME_DIRS=${AOIDOS_WORKER_RUNTIME_DIRS}"
+      "-DAOIDOS_WORKER_PLUGIN_DIR=${AOIDOS_WORKER_PLUGIN_DIR}"
+      "-DAOIDOS_SMOKE_HELPER=$<TARGET_FILE:aoidos-worker-smoke-frames>" "-DAOIDOS_SMOKE_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/../common/worker-smoke.cmake"
+    DEPENDS aoidos-llm-worker aoidos-worker-smoke-frames
+    VERBATIM)
 endif()
 
 if(UNIX AND NOT APPLE)

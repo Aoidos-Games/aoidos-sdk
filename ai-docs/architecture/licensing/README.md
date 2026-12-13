@@ -9,7 +9,7 @@
    - **严禁开启** `--enable-gpl`、`--enable-nonfree` 或任何 GPL 编码器/滤镜（如 `libx264`、`libx265`、`fdk-aac`）。
    - 必须以共享动态库（`.dll` / `.so` / `.dylib`）形式分发，使消费方在履行 LGPL 动态替换义务时无需重新链接主程序。
 2. **`libass` 及其轻量子依赖合规（ISC / MIT / FTL）**：
-   - `aoidos-sdk-media-<target>` 一期同步合入 `libass`（ISC 许可）及其轻量文本整形依赖（HarfBuzz MIT、FreeType FTL/GPLv2 二选一取 FTL、FriBidi LGPL 动态链接），均保持动态链接兼容与完整许可证附带。
+   - `libass`（ISC）及其文本整形依赖 HarfBuzz（MIT）、FreeType（FTL）和 FriBidi（LGPL）按组件发布动态库，各归档附带对应许可证。
 3. **第三方许可证随包附带**：
    - 每个二进制产物包根目录均包含 `THIRD_PARTY_LICENSES/`，汇总 FFmpeg、`libass`、HarfBuzz、FreeType、FriBidi、`ggml`、`whisper.cpp`、`llama.cpp`、Silero VAD 等全部上游组件的完整许可证原文与版权声明。
 4. **禁止 GPL 代码回流**：
