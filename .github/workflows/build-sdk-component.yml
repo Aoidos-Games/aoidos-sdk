@@ -45,7 +45,7 @@ jobs:
 
       - name: Restore Linux Worker compiler cache
         if: ${{ matrix.target == 'linux-x64' && contains(fromJSON('["asr-worker", "llm-worker", "whisper-cpp", "llama-cpp", "silero-vad"]'), inputs.component) }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ccache
           key: ${{ runner.os }}-${{ runner.arch }}-ubuntu24-gcc-workers-${{ hashFiles('manifests/upstream.json', 'CMakeLists.txt', 'cmake/sdk/**', 'workers/**/CMakeLists.txt', 'workers/common/*.cmake') }}
