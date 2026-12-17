@@ -41,7 +41,7 @@ jobs:
 
       - name: Restore Linux Worker compiler cache
         if: ${{ matrix.target == 'linux-x64' && inputs.scope != 'media' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ccache
           key: ${{ runner.os }}-${{ runner.arch }}-ubuntu24-gcc-${{ inputs.scope }}-${{ hashFiles('manifests/upstream.json', 'CMakeLists.txt', 'cmake/sdk/**', 'workers/**/CMakeLists.txt', 'workers/common/*.cmake') }}
